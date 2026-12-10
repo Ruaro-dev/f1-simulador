@@ -36,6 +36,7 @@ A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **
 - **Estratégia:** o estrategista estima a vida de cada composto (mais precisa se você mediu nos treinos) e sugere planos. Você pode editar paradas e compostos.
 - **Corrida volta a volta:** desgaste com cliff, combustível, ar sujo, ultrapassagens que dependem da pista e do piloto, safety car e VSC (parada mais barata), chuva com transição para intermediários, quebras e batidas. Ao vivo, você controla o ritmo (poupar/normal/atacar), chama para o box, ajusta o plano e dá ordem de equipe.
 - Regra de dois compostos em corrida seca, sob pena de desclassificação.
+- **Transmissão da corrida** em escala de tempo real (×5, ×15, ×40, ×120), com luzes de largada, pausa que congela os carros, câmera que segue qualquer piloto (botões ou clique na torre) e destaque de quem está nos boxes. A torre e o log se atualizam quando o líder completa a volta no mapa.
 - **Mapa ao vivo com o traçado real de cada circuito:** coordenadas geográficas reais, com o norte para cima, partindo da linha de chegada e no sentido real da corrida. A posição de cada carro no mapa vem do tempo acumulado dele, então os gaps aparecem como distância na pista, o pelotão se junta atrás do safety car e quem para nos boxes fica para trás.
 
 ### Pessoas e temporadas

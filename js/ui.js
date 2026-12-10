@@ -148,7 +148,7 @@ UI.home = function () {
 UI.trackSvg = function (tid, opts = {}) {
   const c = DATA.CIRCUITS[tid]; if (!c) return '';
   const pad = 70;
-  return `<svg class="tmap ${opts.cls || ''}" ${opts.id ? `id="${opts.id}"` : ''} viewBox="${-pad} ${-pad} ${c.w + pad * 2} ${c.h + pad * 2}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Traçado do circuito">
+  return `<svg class="tmap ${opts.cls || ''}" ${opts.id ? `id="${opts.id}"` : ''} viewBox="${-pad} ${-pad} ${c.w + pad * 2} ${c.h + pad * 2}" data-vb="${-pad} ${-pad} ${c.w + pad * 2} ${c.h + pad * 2}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Traçado do circuito">
     <path class="trk-edge" d="${c.d}"/><path class="trk" d="${c.d}"/>
     <g class="sf"><rect x="-6" y="-30" width="12" height="60"/><rect x="-6" y="-30" width="6" height="12" class="ck"/><rect x="0" y="-18" width="6" height="12" class="ck"/><rect x="-6" y="-6" width="6" height="12" class="ck"/><rect x="0" y="6" width="6" height="12" class="ck"/><rect x="-6" y="18" width="6" height="12" class="ck"/></g>
     <path class="dir" d="M-16 -14 L18 0 L-16 14 Z"/>

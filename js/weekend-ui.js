@@ -14,7 +14,7 @@ UI.weekend = function () {
   else if (cur === 'setup') body = W_UI.setup();
   else if (cur === 'quali') body = W_UI.quali();
   else if (cur === 'strategy') body = W_UI.strategy();
-  else if (cur === 'race') body = wk.race.finished ? W_UI.post() : W_UI.race();
+  else if (cur === 'race') body = wk.race.finished && W_UI.postReady ? W_UI.post() : W_UI.race();
   return head + body;
 };
 
@@ -165,104 +165,178 @@ W_UI.chg.planLap = (val, el) => { const p = S.wk.plans[+el.dataset.seat]; p.plan
 W_UI.chg.planComp = (val, el) => { S.wk.plans[+el.dataset.seat].plan[+el.dataset.j].c = val; G.save(); };
 W_UI.rmStop = (ds) => { S.wk.plans[+ds.seat].plan.splice(+ds.j, 1); G.save(); };
 W_UI.addStop = (ds) => { const p = S.wk.plans[+ds.seat]; const last = p.plan.length ? p.plan[p.plan.length - 1].lap : 0; p.plan.push({ lap: Math.min(W.track().laps - 3, last + 15), c: 'M' }); G.save(); };
-W_UI.startRace = () => { W.startRace(S.wk.plans); W_UI.anim = null; UI.speed = 1; W_UI.loop(); };
-
-// ---------- Corrida ----------
-W_UI.loop = function () {
-  clearInterval(UI.timer); UI.timer = null;
-  if (!S.wk || !S.wk.race || S.wk.race.finished || !UI.speed) return;
-  if (UI.speed === 3) { while (!S.wk.race.finished) W.raceLap(); W_UI.anim = null; UI.render(); return; }
-  const dur = UI.speed === 1 ? 1100 : 280;
-  UI.timer = setInterval(() => {
-    if (!S.wk || !S.wk.race || S.wk.race.finished) { clearInterval(UI.timer); UI.timer = null; return; }
-    W_UI.lapAnimated(dur);
-  }, dur);
+W_UI.startRace = () => {
+  W.startRace(S.wk.plans);
+  W_UI.clock = null; W_UI.snap = null; W_UI.postReady = false; W_UI.cam = null; W_UI.vb = null;
+  W_UI.lights = performance.now();
+  UI.speed = 15;
 };
 
-// ---------- Mapa ao vivo ----------
-// Relógio de corrida: entre duas voltas o mapa interpola o tempo do líder; cada carro é posicionado pelo
-// próprio tempo acumulado, então a distância na pista reflete o gap real.
-W_UI.anim = null;
+// ---------- Transmissão da corrida ----------
+// O relógio da transmissão anda em escala com o tempo real (×5, ×15, ×40...). O motor calcula uma volta
+// à frente; a torre, o log e o estrategista só mostram uma volta quando o líder a completa no mapa.
+// Cada carro é posicionado pelo próprio tempo acumulado, então o gap vira distância na pista.
+W_UI.SPEEDS = [[0, '❚❚'], [5, '×5'], [15, '×15'], [40, '×40'], [120, '×120']];
+W_UI.LIGHTS_MS = 4200;
+W_UI.clock = null; W_UI.snap = null; W_UI.postReady = false; W_UI.cam = null; W_UI.vb = null; W_UI.lights = 0;
 W_UI.leaderTotal = () => { const R = S.wk.race; const c = R.cars.find((x) => x.id === R.order[0]); return c ? c.total : 0; };
-W_UI.lapAnimated = function (dur) {
-  const T0 = W_UI.anim ? W_UI.anim.T1 : W_UI.leaderTotal();
-  W.raceLap();
-  W_UI.anim = { T0, T1: W_UI.leaderTotal(), start: performance.now(), dur: dur * 0.97 };
-  UI.render();
+
+W_UI.tick = function (now) {
+  const R = S && S.wk && S.wk.race;
+  if (!R || W_UI.postReady || !document.getElementById('racemap')) { if (W_UI.clock) W_UI.clock.prev = now; return; }
+  if (!W_UI.clock) { const L = W_UI.leaderTotal(); W_UI.clock = { T: L, T1: L, prev: now }; }
+  const ck = W_UI.clock;
+  const dt = Math.min(200, now - ck.prev); ck.prev = now;
+  if (R.lap === 0 && now - W_UI.lights < W_UI.LIGHTS_MS) return; // luzes de largada
+  if (!UI.speed) return;
+  ck.T += dt / 1000 * UI.speed;
+  let guard = 0;
+  while (ck.T >= ck.T1 && guard++ < 5) {
+    W_UI.refresh(); // mostra o estado da volta que o líder acabou de completar no mapa
+    if (R.finished) { W_UI.postReady = true; UI.render(); return; }
+    W.raceLap();
+    ck.T1 = W_UI.leaderTotal();
+  }
 };
-W_UI.raceTime = function () {
-  const a = W_UI.anim; if (!a) return S.wk.race ? W_UI.leaderTotal() : 0;
-  const k = Math.min(1, (performance.now() - a.start) / a.dur);
-  return a.T0 + (a.T1 - a.T0) * k;
-};
+
 W_UI.carFrac = function (c, T, R) {
-  if (c.dnf) return c.stopFrac || 0;
-  if (R.lap === 0) return 1 - (c.grid - 1) * 0.0017 - 0.002;
-  const L = c.last || W.track().base;
-  const f = 1 + (T - c.total) / L;
+  if (R.lap === 0 || !c.last) return 1 - (c.grid - 1) * 0.0017 - 0.002; // no grid
+  const u = (T - c.total) / c.last;
+  if (c.dnf) {
+    if (R.lap - c.laps > 1) return c.stopFrac; // abandonou numa volta anterior
+    return u < 0 ? 1 + u : Math.min(u, c.stopFrac); // abandona durante esta volta
+  }
+  const f = 1 + u;
   return ((f % 1) + 1) % 1;
 };
-W_UI.drawCars = function () {
+
+W_UI.drawCars = function (now) {
   const svg = document.getElementById('racemap');
   if (!svg || !S || !S.wk || !S.wk.race || !svg._path) return;
   const R = S.wk.race; const g = svg.querySelector('.cars');
   if (!g.childElementCount) {
-    const order = R.order.slice().reverse();
-    g.innerHTML = order.map((id) => {
-      const c = R.cars.find((x) => x.id === id); const d = G.driver(id); const t = G.team(c.team);
-      const pos = R.order.indexOf(id) + 1;
-      const lbl = c.me || pos === 1;
-      return `<g class="car ${c.me ? 'mine' : ''} ${c.dnf ? 'out' : ''}" data-id="${id}"><title>${U.esc(d.name)} · ${c.dnf ? c.dnf : 'P' + pos}</title><circle r="${c.me ? 17 : 13}" fill="${t.color}"/>${lbl ? `<text y="-24">${pos === 1 && !c.me ? 'P1 ' : ''}${G.code(d)}</text>` : ''}</g>`;
+    g.innerHTML = R.cars.slice().reverse().map((c) => {
+      const d = G.driver(c.id); const t = G.team(c.team);
+      return `<g class="car ${c.me ? 'mine' : ''}" data-id="${c.id}"><title>${U.esc(d.name)}</title><circle r="${c.me ? 17 : 13}" fill="${t.color}"/><text y="-24">${G.code(d)}</text></g>`;
     }).join('');
   }
-  const T = W_UI.raceTime(); const len = svg._len; const p = svg._path;
+  const T = W_UI.clock ? W_UI.clock.T : W_UI.leaderTotal();
+  const len = svg._len; const p = svg._path;
+  const leaderId = (W_UI.snap && W_UI.snap.leader) || R.order[0];
+  let camPt = null;
   for (const el of g.children) {
     const c = R.cars.find((x) => x.id === el.dataset.id);
     const pt = p.getPointAtLength(W_UI.carFrac(c, T, R) * len);
     el.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`);
+    const follow = W_UI.cam === c.id;
+    el.classList.toggle('out', !!c.dnf && (R.lap - c.laps > 1 || W_UI.carFrac(c, T, R) >= c.stopFrac - 1e-6));
+    el.classList.toggle('lbl', c.me || c.id === leaderId || follow);
+    el.classList.toggle('pit', !!c.pitLap && R.lap > 0);
+    el.classList.toggle('fol', follow);
+    if (follow) { camPt = pt; el.parentNode.appendChild(el); }
+  }
+  // câmera: circuito inteiro ou seguindo um carro, com transição suave
+  const base = svg.dataset.vb.split(' ').map(Number);
+  let target = base;
+  if (camPt) { const span = Math.max(base[2], base[3]) * 0.4; target = [camPt.x - span / 2, camPt.y - span / 2, span, span]; }
+  if (!W_UI.vb || W_UI.vb.length !== 4) W_UI.vb = base.slice();
+  W_UI.vb = W_UI.vb.map((v, i) => v + (target[i] - v) * 0.12);
+  svg.setAttribute('viewBox', W_UI.vb.map((v) => v.toFixed(1)).join(' '));
+  svg.classList.toggle('zoom', !!camPt);
+  // luzes de largada
+  const lights = document.getElementById('lights');
+  if (lights) {
+    const el = now - W_UI.lights;
+    const on = R.lap === 0 && el < W_UI.LIGHTS_MS ? Math.min(5, Math.floor(el / 650)) : 0;
+    lights.style.display = R.lap === 0 && el < W_UI.LIGHTS_MS + 200 ? 'flex' : 'none';
+    [...lights.children].forEach((sp, i) => sp.classList.toggle('on', i < on && el < W_UI.LIGHTS_MS - 350));
+  }
+  // barra de progresso da volta do líder
+  const bar = document.getElementById('lapbar');
+  if (bar && W_UI.clock && R.lap > 0) {
+    const ck = W_UI.clock; const lead = R.cars.find((x) => x.id === R.order[0]);
+    const k = lead && lead.last ? U.clamp(1 - (ck.T1 - ck.T) / lead.last, 0, 1) : 0;
+    bar.style.width = (k * 100).toFixed(1) + '%';
   }
 };
-W_UI.frame = function () { try { W_UI.drawCars(); } catch (e) { /* mapa fora da tela */ } requestAnimationFrame(W_UI.frame); };
+W_UI.frame = function (now) {
+  try { W_UI.tick(now); W_UI.drawCars(now); } catch (e) { console.error(e); }
+  requestAnimationFrame(W_UI.frame);
+};
 requestAnimationFrame(W_UI.frame);
 
-W_UI.race = function () {
+// Partes da tela que mudam a cada volta (o mapa não é recriado)
+W_UI.parts = function () {
   const R = S.wk.race; const tr = W.track();
   const alive = R.order.map((id) => R.cars.find((c) => c.id === id));
   const leader = alive[0];
   const fastest = Math.min(...R.cars.map((c) => c.best));
-  const rows = alive.map((c, i) => {
+  const tower = `<table class="tbl"><tr><th>P</th><th></th><th>Piloto</th><th class="r">Líder</th><th class="r">Int.</th><th>Pneu</th><th>Par.</th><th class="r">Última</th></tr>${alive.map((c, i) => {
     const d = G.driver(c.id); const t = G.team(c.team);
     const gapL = c.total - leader.total; const prev = alive[i - 1];
     const lapped = gapL > tr.base * 0.98 ? `+${Math.floor(gapL / tr.base)} V` : null;
     const pc = c.history.length > 1 ? c.history[c.history.length - 2] - (i + 1) : c.grid - (i + 1);
-    return `<tr class="${c.me ? 'me' : ''} ${c.dnf ? 'out' : ''}"><td>${c.dnf ? '—' : i + 1}</td><td class="pc ${pc > 0 ? 'up' : pc < 0 ? 'dn' : ''}">${c.dnf ? '' : pc > 0 ? '▲' + pc : pc < 0 ? '▼' + -pc : ''}</td><td><i class="tbar" style="background:${t.color}"></i>${U.esc(d.name)}</td>
+    return `<tr class="${c.me ? 'me' : ''} ${c.dnf ? 'out' : ''} ${W_UI.cam === c.id ? 'fol' : ''}" data-act="follow" data-id="${c.id}" title="Seguir no mapa"><td>${c.dnf ? '—' : i + 1}</td><td class="pc ${pc > 0 ? 'up' : pc < 0 ? 'dn' : ''}">${c.dnf ? '' : pc > 0 ? '▲' + pc : pc < 0 ? '▼' + -pc : ''}</td><td><i class="tbar" style="background:${t.color}"></i>${U.esc(d.name)}${c.pitLap && !c.dnf ? ' <span class="pitb">PIT</span>' : ''}</td>
       <td class="r">${c.dnf ? `<span class="bad small">${c.dnf}</span>` : i === 0 ? 'Líder' : lapped || U.gap(gapL)}</td><td class="r">${c.dnf || i === 0 ? '' : (c.total - prev.total).toFixed(1)}</td>
       <td>${c.dnf ? '' : h.tyre(c.tyre, c.age)}${!c.dnf && DRY.includes(c.tyre) ? `<span class="wear" style="--w:${U.clamp(c.wear, 0, 1.2) / 1.2 * 100}%"></span>` : ''}</td><td>${c.stops}</td><td class="r ${isFinite(c.best) && c.best === fastest ? 'purple' : ''}">${c.last ? U.lap(c.last) : ''}</td></tr>`;
-  }).join('');
-  const mine = alive.filter((c) => c.me);
-  const ctrl = mine.map((c) => {
+  }).join('')}</table>`;
+  const sc = R.sc ? `<span class="flag ${R.sc.type === 'SC' ? 'sc' : 'vsc'}">${R.sc.type === 'SC' ? 'SAFETY CAR' : 'VSC'}</span>` : '';
+  const wet = W.wetness(R.lap + 1);
+  const head = `<div class="lapc">Volta <b>${Math.min(R.lap + (R.lap ? 0 : 0), tr.laps)}</b>/${tr.laps}</div>${sc}<div class="wx">${W.weatherLine(R.lap + 1)} ${wet ? `<small>(${Math.round(wet * 100)}%)</small>` : ''}</div>`;
+  const tick = R.log.filter((l) => l.lap === R.lap && l.lap > 0).slice(0, 3).map((l) => `<p class="${l.cls}">${l.txt}</p>`).join('');
+  const side = `${R.advice.length ? `<div class="advice"><h4>Estrategista</h4>${R.advice.map((a) => `<p>${a}</p>`).join('')}</div>` : ''}<div class="log"><h4>Direção de prova</h4>${R.log.slice(0, 40).map((l) => `<p class="${l.cls}"><small>V${l.lap}</small> ${l.txt}</p>`).join('')}</div>`;
+  return { tower, head, tick, side, leader: leader ? leader.id : null };
+};
+
+W_UI.ctrls = function () {
+  const R = S.wk.race;
+  const alive = R.order.map((id) => R.cars.find((c) => c.id === id));
+  return alive.filter((c) => c.me).map((c) => {
     const d = G.driver(c.id); const pos = alive.indexOf(c) + 1;
     const avail = W.availSets(c.seat);
     const next = c.plan[0];
-    const behind = alive[pos]; const canSwap = !c.dnf && pos > 1 && alive[pos - 2].me && !alive[pos - 2].dnf;
-    return `<div class="ctrl ${c.dnf ? 'out' : ''}"><div class="ch"><b>${U.esc(d.name)}</b> <span>${c.dnf ? c.dnf : 'P' + pos}</span> ${h.tyre(c.tyre, c.age)}</div>
+    const canSwap = !c.dnf && pos > 1 && alive[pos - 2].me && !alive[pos - 2].dnf;
+    return `<div class="ctrl ${c.dnf ? 'out' : ''}"><div class="ch"><b>${U.esc(d.name)}</b> ${h.tyre(c.tyre, c.age)} ${c.dnf ? `<span>${c.dnf}</span>` : ''} ${h.btn('follow', W_UI.cam === c.id ? 'seguindo' : 'seguir no mapa', 'ghost sm', { id: c.id })}</div>
       ${c.dnf ? '' : `<div class="seg">${[['cons', 'Poupar'], ['norm', 'Normal'], ['push', 'Atacar']].map(([k, n]) => `<button class="${c.mode === k ? 'on' : ''}" data-act="mode" data-id="${c.id}" data-v="${k}">${n}</button>`).join('')}</div>
       <div class="boxrow"><span>Box:</span>${['S', 'M', 'H', 'I', 'W'].map((k) => `<button class="tb ${c.box === k ? 'on' : ''}" style="--c:${COMP[k].color}" data-act="box" data-id="${c.id}" data-v="${k}" title="${COMP[k].name}${DRY.includes(k) ? ` (${avail[k] || 0} jogos bons)` : ''}">${COMP[k].short}</button>`).join('')}${c.box ? h.btn('box', 'cancelar', 'ghost sm', { id: c.id, v: '' }) : ''}</div>
       <label class="chk"><input type="checkbox" data-chg="auto" data-id="${c.id}" ${c.auto ? 'checked' : ''}> Estrategista executa o plano${next ? ` (próxima: volta ${next.lap}, ${COMP[next.c].name.toLowerCase()})` : ' (sem paradas restantes)'}</label>
       ${next ? `<div class="row small">Ajustar parada: ${h.btn('planShift', '−1', 'ghost sm', { id: c.id, v: -1 })}${h.btn('planShift', '+1', 'ghost sm', { id: c.id, v: 1 })}${h.btn('planComp', 'trocar composto', 'ghost sm', { id: c.id })}${h.btn('planDrop', 'cancelar parada', 'ghost sm', { id: c.id })}</div>` : ''}
       ${canSwap ? h.btn('swap', 'Ordem de equipe: companheiro abre passagem', 'sm', { id: c.id }) : ''}`}</div>`;
   }).join('');
-  const sc = R.sc ? `<span class="flag ${R.sc.type === 'SC' ? 'sc' : 'vsc'}">${R.sc.type === 'SC' ? 'SAFETY CAR' : 'VSC'}</span>` : '';
-  const wet = W.wetness(R.lap + 1);
-  return `<div class="race">
-    <div class="rhead"><div class="lapc">Volta <b>${R.lap}</b>/${tr.laps}</div>${sc}<div class="wx">${W.weatherLine(R.lap + 1)} ${wet ? `<small>(${Math.round(wet * 100)}%)</small>` : ''}</div>
-      <div class="seg speed">${[[0, '❚❚'], [1, '▶'], [2, '▶▶'], [3, 'Fim ⏭']].map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}${UI.speed === 0 ? h.btn('step', '+1 volta', 'ghost sm') : ''}</div></div>
-    <div class="rgrid"><div class="tower"><table class="tbl"><tr><th>P</th><th></th><th>Piloto</th><th class="r">Líder</th><th class="r">Int.</th><th>Pneu</th><th>Par.</th><th class="r">Última</th></tr>${rows}</table></div>
-    <div class="side"><div class="mapcard">${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' })}<div class="mapfoot"><span>${tr.circuit} · ${tr.km} km · ${tr.id === 'jpn' ? 'traçado em oito' : 'sentido ' + (W.ccw(tr.id) ? 'anti-horário' : 'horário')}</span><span class="muted">traçado: f1-circuits (MIT)</span></div></div>${ctrl}${R.advice.length ? `<div class="advice"><h4>Estrategista</h4>${R.advice.map((a) => `<p>${a}</p>`).join('')}</div>` : ''}<div class="log"><h4>Direção de prova</h4>${R.log.slice(0, 40).map((l) => `<p class="${l.cls}"><small>V${l.lap}</small> ${l.txt}</p>`).join('')}</div></div></div></div>`;
 };
 
-W_UI.speed = (ds) => { UI.speed = +ds.v; W_UI.loop(); };
-W_UI.step = () => { W_UI.lapAnimated(700); return false; };
+W_UI.refresh = function () {
+  W_UI.snap = W_UI.parts();
+  const set = (id, html) => { const el = document.getElementById(id); if (el) el.innerHTML = html; };
+  if (!document.getElementById('racemap')) { UI.render(); return; }
+  set('r-head', W_UI.snap.head); set('r-tower', W_UI.snap.tower); set('r-tick', W_UI.snap.tick); set('r-side', W_UI.snap.side); set('r-ctrl', W_UI.ctrls());
+};
+
+W_UI.race = function () {
+  const R = S.wk.race; const tr = W.track();
+  if (!W_UI.snap) W_UI.snap = W_UI.parts();
+  const sn = W_UI.snap;
+  const mine = R.cars.filter((c) => c.me);
+  const camBtns = `<div class="seg cam"><button class="${!W_UI.cam ? 'on' : ''}" data-act="follow" data-id="">Circuito</button><button class="${W_UI.cam === R.order[0] ? 'on' : ''}" data-act="follow" data-id="${R.order[0]}">Líder</button>${mine.map((c) => `<button class="${W_UI.cam === c.id ? 'on' : ''}" data-act="follow" data-id="${c.id}">${G.code(G.driver(c.id))}</button>`).join('')}</div>`;
+  return `<div class="race">
+    <div class="rhead"><div id="r-head" class="rh">${sn.head}</div>
+      <div class="seg speed" title="Velocidade da transmissão em relação ao tempo real">${W_UI.SPEEDS.map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}<button data-act="toEnd">Fim ⏭</button></div></div>
+    <div class="rgrid2">
+      <div class="mapcard big"><div class="maptop">${camBtns}<span class="muted small">Clique num piloto da torre para segui-lo</span></div>
+        <div class="mapwrap">${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' })}
+          <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
+          <div class="tick" id="r-tick">${sn.tick}</div></div>
+        <div class="lapprog"><span id="lapbar"></span></div>
+        <div class="mapfoot"><span>${tr.circuit} · ${tr.km} km · ${tr.id === 'jpn' ? 'traçado em oito' : 'sentido ' + (W.ccw(tr.id) ? 'anti-horário' : 'horário')}</span><span class="muted">traçado: f1-circuits (MIT)</span></div></div>
+      <div class="tower" id="r-tower">${sn.tower}</div>
+    </div>
+    <div class="rgrid3"><div class="ctrls" id="r-ctrl">${W_UI.ctrls()}</div><div class="side" id="r-side">${sn.side}</div></div>
+  </div>`;
+};
+
+W_UI.speed = (ds) => { UI.speed = +ds.v; };
+W_UI.toEnd = () => { const R = S.wk.race; while (!R.finished) W.raceLap(); W_UI.postReady = true; };
+W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; W_UI.snap = W_UI.parts(); };
 W_UI.mode = (ds) => { S.wk.race.cars.find((c) => c.id === ds.id).mode = ds.v; };
 W_UI.box = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.box = ds.v || null; };
 W_UI.chg.auto = (val, el) => { S.wk.race.cars.find((c) => c.id === el.dataset.id).auto = el.checked; };
@@ -285,4 +359,4 @@ W_UI.post = function () {
     ${h.card('Relatório da equipe', `<p>${post.myPts ? `<b class="good">${post.myPts} pontos</b> para a equipe.` : 'Sem pontos neste fim de semana.'}</p>${post.summary.map((s) => `<p class="small">${s}</p>`).join('')}<p class="small">Construtores: ${U.ord(G.teamPos(S.myTeam))} com ${G.me().points} pontos.</p>${h.btn('closeWk', 'Voltar à sede ›', 'primary')}`)}
     ${h.card('Direção de prova', `<div class="log">${R.log.slice(0, 60).map((l) => `<p class="${l.cls}"><small>V${l.lap}</small> ${l.txt}</p>`).join('')}</div>`)}</div>`;
 };
-W_UI.closeWk = () => { clearInterval(UI.timer); UI.timer = null; UI.speed = 0; W.close(); UI.tab = 'home'; UI.resetScroll = true; };
+W_UI.closeWk = () => { UI.speed = 0; W_UI.clock = null; W_UI.snap = null; W_UI.postReady = false; W_UI.cam = null; W.close(); UI.tab = 'home'; UI.resetScroll = true; };
