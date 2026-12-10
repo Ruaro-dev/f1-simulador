@@ -1,4 +1,5 @@
-// Dados base do jogo. Equipes, pilotos e fornecedores são fictícios; circuitos são reais.
+// Dados base do jogo. Grid real de 2027 (equipes, pilotos e motores); atributos, orçamentos e
+// avaliações são estimativas do jogo. Profissionais e patrocinadores são fictícios.
 // Unidades de desempenho: "ms" = ganho por volta numa pista neutra (pesos = 1).
 
 const DATA = {};
@@ -8,12 +9,14 @@ DATA.RULES = {
   capexLimit: 12,          // $M por temporada para instalações (fora do teto)
   atrBaseWT: 320,          // corridas de túnel por meio-período (26 semanas) a 100%
   atrBaseCFD: 2000,        // unidades de CFD por meio-período a 100%
-  atrScale: [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20],
+  atrScale: [0.70, 0.75, 0.80, 0.85, 0.90, 0.95, 1.00, 1.05, 1.10, 1.15, 1.20, 1.25],
   puPerSeason: 4,
   points: [25, 18, 15, 12, 10, 8, 6, 4, 2, 1],
-  prize: [140, 125, 112, 100, 90, 82, 75, 68, 62, 57, 52],
+  prize: [140, 125, 112, 100, 90, 82, 75, 68, 62, 57, 52, 48],
   regsCycle: 5,            // novo regulamento a cada 5 anos (2026, 2031...)
   ceilingStart: 1000,
+  startSeason: 2027,
+  regsStart: 2026,
   rookieFP: 2,             // sessões de TL1 obrigatórias com novato por carro
   minWeight: 768,
   dryAlloc: { S: 8, M: 3, H: 2 },
@@ -78,10 +81,11 @@ DATA.AMBITION = {
 };
 
 DATA.PU = {
-  kessler: { name: 'Kessler', power: 300, rel: 0.00030, energy: 1.0, lease: 19, color: '#7fb4ff' },
-  valtorre: { name: 'Valtorre', power: 280, rel: 0.00038, energy: 0.96, lease: 18, color: '#ff6a5c' },
-  tamura: { name: 'Tamura', power: 255, rel: 0.00033, energy: 1.02, lease: 17, color: '#f2f2f2' },
-  arkon: { name: 'Arkon', power: 195, rel: 0.00062, energy: 0.9, lease: 16, color: '#b88cff' },
+  mercedes: { name: 'Mercedes', power: 312, rel: 0.00030, energy: 1.02, lease: 19, color: '#27f4d2' },
+  ferrari: { name: 'Ferrari', power: 292, rel: 0.00034, energy: 1.0, lease: 18, color: '#e8002d' },
+  rbford: { name: 'Red Bull Ford', power: 288, rel: 0.00036, energy: 0.99, lease: 18, color: '#3671c6' },
+  audi: { name: 'Audi', power: 250, rel: 0.00046, energy: 0.95, lease: 17, color: '#ff4b2b' },
+  honda: { name: 'Honda', power: 236, rel: 0.00050, energy: 0.94, lease: 17, color: '#e8e8e8' },
 };
 
 // Circuitos (calendário-base). w = pesos de sensibilidade; wing/susp = acerto ideal base (1-10)
@@ -112,66 +116,80 @@ DATA.TRACKS = [
   { id: 'abu', name: 'Abu Dhabi', circuit: 'Yas Marina', week: 49, laps: 58, base: 85.5, km: 5.281, w: { lowDF: 1.1, highDF: .9, drag: 1.1, mech: 1.0, power: 1.1 }, deg: .9, ov: .45, pit: 21, temp: 27, bumpy: .2, rain: 0, sc: .25, wing: 6, susp: 5, comps: 'C3·C4·C5', compGap: .5 },
 ];
 
-// Equipes (fictícias). car: ms por área; tyre: % de redução de desgaste; window 0-1; weight kg acima do mínimo; cooling 0-1
+// Equipes do grid de 2027. expect = posição no campeonato de 2026. car: ms por área; tyre: % de redução de desgaste;
+// window 0-1; weight kg acima do mínimo; cooling 0-1. Valores de desempenho e orçamento são estimativas do jogo.
 DATA.TEAMS = [
-  { id: 'alt', name: 'Altair GP', short: 'ALT', color: '#2fd3c5', pu: 'kessler', works: true, car: { lowDF: 440, highDF: 420, drag: 385, mech: 425 }, tyre: 8, window: .72, weight: 3, cooling: .8,
-    fac: { tunnel: 86, sim: 86, factory: 84 }, corr: 1.0, staff: { td: 88, aero: 86, race: 84, strat: 85, pit: 88 }, cash: 90, sponsors: 210, owner: 70, headcount: 1050, expect: 2, base: 'Oxfordshire, ING' },
-  { id: 'val', name: 'Scuderia Valtorre', short: 'VAL', color: '#e8382f', pu: 'valtorre', works: true, car: { lowDF: 405, highDF: 415, drag: 432, mech: 400 }, tyre: 6, window: .66, weight: 4, cooling: .78,
-    fac: { tunnel: 82, sim: 84, factory: 86 }, corr: .97, staff: { td: 84, aero: 85, race: 82, strat: 76, pit: 90 }, cash: 120, sponsors: 230, owner: 90, headcount: 1100, expect: 1, base: 'Maranello, ITA' },
-  { id: 'nor', name: 'Norland Racing', short: 'NOR', color: '#ff9b2f', pu: 'kessler', works: false, car: { lowDF: 395, highDF: 452, drag: 390, mech: 405 }, tyre: 7, window: .74, weight: 2, cooling: .75,
-    fac: { tunnel: 88, sim: 82, factory: 80 }, corr: 1.02, staff: { td: 86, aero: 84, race: 83, strat: 86, pit: 89 }, cash: 70, sponsors: 200, owner: 40, headcount: 1000, expect: 3, base: 'Woking, ING' },
-  { id: 'brw', name: 'Brightwater Racing', short: 'BRW', color: '#3f6bff', pu: 'tamura', works: true, car: { lowDF: 410, highDF: 372, drag: 372, mech: 408 }, tyre: 5, window: .6, weight: 5, cooling: .82,
-    fac: { tunnel: 80, sim: 88, factory: 82 }, corr: .9, staff: { td: 80, aero: 79, race: 86, strat: 84, pit: 92 }, cash: 85, sponsors: 190, owner: 75, headcount: 980, expect: 4, base: 'Milton Keynes, ING' },
-  { id: 'hol', name: 'Hollis F1', short: 'HOL', color: '#9be15d', pu: 'kessler', works: false, car: { lowDF: 360, highDF: 371, drag: 354, mech: 365 }, tyre: 4, window: .7, weight: 4, cooling: .74,
-    fac: { tunnel: 76, sim: 72, factory: 74 }, corr: .97, staff: { td: 77, aero: 75, race: 74, strat: 72, pit: 78 }, cash: 45, sponsors: 120, owner: 60, headcount: 880, expect: 5, base: 'Silverstone, ING' },
-  { id: 'aur', name: 'Aurora Motorsport', short: 'AUR', color: '#ff5fa2', pu: 'valtorre', works: false, car: { lowDF: 352, highDF: 352, drag: 347, mech: 369 }, tyre: 6, window: .68, weight: 6, cooling: .78,
-    fac: { tunnel: 72, sim: 70, factory: 72 }, corr: .96, staff: { td: 74, aero: 76, race: 75, strat: 74, pit: 80 }, cash: 40, sponsors: 110, owner: 55, headcount: 820, expect: 6, base: 'Enstone, ING' },
-  { id: 'del', name: 'Delacroix Racing', short: 'DEL', color: '#1b4f9c', pu: 'arkon', works: true, car: { lowDF: 348, highDF: 337, drag: 359, mech: 342 }, tyre: 3, window: .66, weight: 7, cooling: .7,
-    fac: { tunnel: 74, sim: 68, factory: 76 }, corr: .92, staff: { td: 76, aero: 73, race: 72, strat: 70, pit: 76 }, cash: 110, sponsors: 90, owner: 120, headcount: 900, expect: 7, base: 'Hinwil, SUI' },
-  { id: 'vir', name: 'Vireo Racing', short: 'VIR', color: '#c9d4e6', pu: 'valtorre', works: false, car: { lowDF: 330, highDF: 336, drag: 330, mech: 348 }, tyre: 5, window: .7, weight: 5, cooling: .76,
-    fac: { tunnel: 70, sim: 66, factory: 68 }, corr: .99, staff: { td: 72, aero: 72, race: 71, strat: 75, pit: 74 }, cash: 30, sponsors: 95, owner: 45, headcount: 760, expect: 8, base: 'Faenza, ITA' },
-  { id: 'pac', name: 'Pacific Rim Racing', short: 'PAC', color: '#e0c341', pu: 'tamura', works: false, car: { lowDF: 324, highDF: 315, drag: 327, mech: 339 }, tyre: 4, window: .64, weight: 6, cooling: .74,
-    fac: { tunnel: 66, sim: 64, factory: 66 }, corr: .95, staff: { td: 70, aero: 69, race: 70, strat: 68, pit: 72 }, cash: 28, sponsors: 90, owner: 50, headcount: 720, expect: 9, base: 'Banbury, ING' },
-  { id: 'kes', name: 'Kestrel F1', short: 'KES', color: '#8a8f98', pu: 'kessler', works: false, car: { lowDF: 308, highDF: 306, drag: 321, mech: 330 }, tyre: 3, window: .62, weight: 8, cooling: .72,
-    fac: { tunnel: 62, sim: 60, factory: 62 }, corr: .93, staff: { td: 68, aero: 67, race: 69, strat: 67, pit: 70 }, cash: 22, sponsors: 85, owner: 60, headcount: 650, expect: 10, base: 'Grove, ING' },
-  { id: 'lib', name: 'Liberty Forge', short: 'LIB', color: '#b4232f', pu: 'valtorre', works: false, car: { lowDF: 282, highDF: 292, drag: 306, mech: 310 }, tyre: 2, window: .6, weight: 10, cooling: .74,
-    fac: { tunnel: 58, sim: 62, factory: 64 }, corr: .9, staff: { td: 72, aero: 66, race: 68, strat: 69, pit: 70 }, cash: 160, sponsors: 80, owner: 110, headcount: 700, expect: 11, base: 'Indiana, EUA' },
+  { id: 'mer', name: 'Mercedes', short: 'MER', color: '#27f4d2', pu: 'mercedes', works: true, car: { lowDF: 445, highDF: 440, drag: 435, mech: 440 }, tyre: 8, window: .74, weight: 3, cooling: .8,
+    fac: { tunnel: 88, sim: 86, factory: 86 }, corr: 1.01, staff: { td: 88, aero: 87, race: 86, strat: 88, pit: 90 }, cash: 120, sponsors: 230, owner: 60, headcount: 1100, expect: 1, base: 'Brackley, ING' },
+  { id: 'fer', name: 'Ferrari', short: 'FER', color: '#e8002d', pu: 'ferrari', works: true, car: { lowDF: 435, highDF: 425, drag: 410, mech: 430 }, tyre: 7, window: .68, weight: 4, cooling: .78,
+    fac: { tunnel: 84, sim: 88, factory: 88 }, corr: .97, staff: { td: 85, aero: 84, race: 83, strat: 78, pit: 92 }, cash: 150, sponsors: 260, owner: 80, headcount: 1150, expect: 2, base: 'Maranello, ITA' },
+  { id: 'rbr', name: 'Red Bull Racing', short: 'RBR', color: '#3671c6', pu: 'rbford', works: true, car: { lowDF: 420, highDF: 435, drag: 425, mech: 410 }, tyre: 6, window: .62, weight: 4, cooling: .8,
+    fac: { tunnel: 84, sim: 90, factory: 84 }, corr: .95, staff: { td: 84, aero: 86, race: 88, strat: 90, pit: 94 }, cash: 110, sponsors: 220, owner: 70, headcount: 1050, expect: 3, base: 'Milton Keynes, ING' },
+  { id: 'mcl', name: 'McLaren', short: 'MCL', color: '#ff8000', pu: 'mercedes', works: false, car: { lowDF: 430, highDF: 430, drag: 405, mech: 425 }, tyre: 9, window: .72, weight: 3, cooling: .76,
+    fac: { tunnel: 90, sim: 84, factory: 84 }, corr: 1.0, staff: { td: 87, aero: 86, race: 85, strat: 86, pit: 93 }, cash: 100, sponsors: 240, owner: 50, headcount: 1050, expect: 4, base: 'Woking, ING' },
+  { id: 'rb', name: 'Racing Bulls', short: 'RB', color: '#6c98ff', pu: 'rbford', works: false, car: { lowDF: 385, highDF: 382, drag: 380, mech: 373 }, tyre: 5, window: .7, weight: 5, cooling: .78,
+    fac: { tunnel: 72, sim: 76, factory: 72 }, corr: .98, staff: { td: 78, aero: 77, race: 78, strat: 80, pit: 82 }, cash: 45, sponsors: 110, owner: 60, headcount: 800, expect: 5, base: 'Faenza, ITA' },
+  { id: 'alp', name: 'Alpine', short: 'ALP', color: '#ff87bc', pu: 'mercedes', works: false, car: { lowDF: 378, highDF: 377, drag: 372, mech: 373 }, tyre: 5, window: .68, weight: 5, cooling: .76,
+    fac: { tunnel: 74, sim: 72, factory: 74 }, corr: .95, staff: { td: 77, aero: 76, race: 75, strat: 74, pit: 80 }, cash: 60, sponsors: 120, owner: 70, headcount: 850, expect: 6, base: 'Enstone, ING' },
+  { id: 'haa', name: 'Haas', short: 'HAA', color: '#dee1e2', pu: 'ferrari', works: false, car: { lowDF: 365, highDF: 365, drag: 367, mech: 363 }, tyre: 4, window: .7, weight: 6, cooling: .76,
+    fac: { tunnel: 66, sim: 68, factory: 64 }, corr: .96, staff: { td: 74, aero: 74, race: 76, strat: 75, pit: 80 }, cash: 35, sponsors: 95, owner: 60, headcount: 700, expect: 7, base: 'Kannapolis, EUA' },
+  { id: 'aud', name: 'Audi', short: 'AUD', color: '#ff4b2b', pu: 'audi', works: true, car: { lowDF: 360, highDF: 360, drag: 365, mech: 365 }, tyre: 3, window: .66, weight: 7, cooling: .72,
+    fac: { tunnel: 76, sim: 70, factory: 78 }, corr: .93, staff: { td: 80, aero: 75, race: 72, strat: 70, pit: 74 }, cash: 150, sponsors: 90, owner: 140, headcount: 950, expect: 8, base: 'Hinwil, SUI' },
+  { id: 'wil', name: 'Williams', short: 'WIL', color: '#64c4ff', pu: 'mercedes', works: false, car: { lowDF: 352, highDF: 365, drag: 372, mech: 351 }, tyre: 5, window: .7, weight: 8, cooling: .76,
+    fac: { tunnel: 72, sim: 70, factory: 72 }, corr: .97, staff: { td: 79, aero: 78, race: 76, strat: 74, pit: 80 }, cash: 60, sponsors: 100, owner: 70, headcount: 850, expect: 9, base: 'Grove, ING' },
+  { id: 'amr', name: 'Aston Martin', short: 'AMR', color: '#229971', pu: 'honda', works: true, car: { lowDF: 352, highDF: 352, drag: 346, mech: 350 }, tyre: 4, window: .6, weight: 7, cooling: .74,
+    fac: { tunnel: 84, sim: 80, factory: 82 }, corr: .92, staff: { td: 82, aero: 76, race: 72, strat: 70, pit: 78 }, cash: 180, sponsors: 120, owner: 150, headcount: 1000, expect: 10, base: 'Silverstone, ING' },
+  { id: 'cad', name: 'Cadillac', short: 'CAD', color: '#a9b4c4', pu: 'ferrari', works: false, car: { lowDF: 345, highDF: 345, drag: 345, mech: 345 }, tyre: 3, window: .64, weight: 9, cooling: .74,
+    fac: { tunnel: 60, sim: 65, factory: 66 }, corr: .92, staff: { td: 74, aero: 72, race: 72, strat: 72, pit: 74 }, cash: 150, sponsors: 80, owner: 150, headcount: 750, expect: 11, base: 'Fishers, EUA' },
 ];
 
-// Pilotos fictícios. pace=velocidade pura, craft=disputa, tyre=gestão de pneus, cons=consistência, wet=chuva, fb=feedback técnico
+// Modelo para equipe criada pelo jogador (entra como 12ª equipe)
+DATA.CUSTOM_TEAM = { car: { lowDF: 340, highDF: 340, drag: 340, mech: 340 }, tyre: 3, window: .64, weight: 9, cooling: .74,
+  fac: { tunnel: 62, sim: 64, factory: 64 }, corr: .93, staff: { td: 73, aero: 72, race: 72, strat: 72, pit: 74 }, cash: 140, sponsors: 75, owner: 140, headcount: 720, works: false };
+
+// Pilotos (avaliações são estimativas do jogo). pace=velocidade, craft=disputa, tyre=pneus, cons=consistência, wet=chuva, fb=feedback
+// [nome, nac, equipe, pace, craft, tyre, cons, wet, fb, idade, potencial, salário $M, contrato até, títulos]
 DATA.DRIVERS = [
-  ['Lukas Brenner', 'ALE', 'alt', 95, 92, 90, 93, 94, 88, 28, 96, 45, 2028],
-  ['Theo Marchand', 'FRA', 'alt', 89, 86, 87, 88, 84, 82, 25, 92, 12, 2027],
-  ['Marco Valli', 'ITA', 'val', 92, 90, 88, 89, 87, 86, 29, 93, 30, 2027],
-  ['Diego Santamaría', 'ESP', 'val', 91, 93, 91, 90, 89, 90, 33, 93, 28, 2026],
-  ['Oliver Hale', 'GBR', 'nor', 93, 91, 89, 90, 91, 85, 26, 95, 25, 2027],
-  ['Jun Takeda', 'JPN', 'nor', 86, 84, 85, 87, 83, 80, 24, 90, 6, 2026],
-  ['Rafael Moreira', 'BRA', 'brw', 90, 89, 90, 88, 92, 87, 27, 92, 15, 2027],
-  ['Sven Lindqvist', 'SUE', 'brw', 84, 85, 86, 89, 82, 84, 31, 87, 8, 2026],
-  ['Callum Reyes', 'AUS', 'hol', 88, 87, 84, 85, 86, 81, 25, 91, 9, 2027],
-  ['Matteo Ricci', 'ITA', 'hol', 82, 80, 83, 86, 80, 83, 30, 85, 5, 2026],
-  ['Elias Kroner', 'AUT', 'aur', 85, 83, 86, 84, 83, 85, 29, 87, 6, 2026],
-  ['Noah Fischer', 'SUI', 'aur', 83, 81, 80, 82, 78, 76, 22, 90, 2, 2027],
-  ['Antoine Dupuis', 'FRA', 'del', 87, 88, 85, 86, 87, 88, 32, 88, 10, 2027],
-  ['Kai Nakamura', 'JPN', 'del', 82, 79, 81, 81, 80, 77, 23, 88, 2, 2026],
-  ['Gabriel Souza', 'BRA', 'vir', 81, 82, 82, 83, 84, 79, 26, 86, 3, 2026],
-  ["Liam O'Connor", 'IRL', 'vir', 84, 80, 79, 80, 81, 75, 21, 93, 1.5, 2027],
-  ['Arjun Mehta', 'IND', 'pac', 80, 81, 83, 84, 78, 80, 27, 84, 2.5, 2026],
-  ['Tomás Herrera', 'ARG', 'pac', 82, 83, 80, 79, 82, 78, 24, 89, 2, 2027],
-  ['Felix Braun', 'ALE', 'kes', 79, 80, 81, 84, 79, 82, 34, 81, 3, 2026],
-  ['Hugo Laurent', 'BEL', 'kes', 80, 78, 78, 80, 77, 74, 20, 94, 1, 2027],
-  ['Jake Morrison', 'EUA', 'lib', 81, 83, 80, 82, 80, 81, 30, 83, 4, 2027],
-  ['Sergio Valdés', 'MEX', 'lib', 85, 86, 84, 81, 83, 83, 35, 86, 6, 2026],
-  // Agentes livres / reservas / categorias de base
-  ['Pietro Galli', 'ITA', null, 83, 84, 83, 85, 82, 82, 31, 85, 3, 0],
-  ['Max Holtz', 'NED', null, 80, 77, 79, 78, 76, 73, 19, 95, 1, 0],
-  ['Lucas Ferreira', 'BRA', null, 79, 78, 80, 81, 77, 76, 20, 91, 1, 0],
-  ['Erik Sand', 'NOR', null, 81, 79, 80, 83, 81, 78, 23, 87, 1.5, 0],
-  ['Chen Wei', 'CHN', null, 78, 79, 80, 80, 77, 78, 25, 84, 1.5, 0],
-  ['Ryan Clarke', 'GBR', null, 82, 83, 78, 80, 85, 80, 27, 85, 2, 0],
-  ['Andrés Molina', 'COL', null, 77, 80, 79, 79, 78, 75, 22, 88, 1, 0],
-  ['Bruno Castelli', 'ITA', null, 76, 75, 77, 78, 74, 79, 19, 92, 0.8, 0],
+  ['Kimi Antonelli', 'ITA', 'mer', 93, 88, 86, 88, 87, 82, 20, 97, 10, 2028, 1],
+  ['George Russell', 'GBR', 'mer', 93, 89, 88, 91, 90, 89, 28, 94, 30, 2027, 0],
+  ['Charles Leclerc', 'MON', 'fer', 95, 90, 87, 88, 89, 86, 29, 95, 34, 2029, 0],
+  ['Lewis Hamilton', 'GBR', 'fer', 91, 93, 92, 90, 95, 94, 41, 92, 50, 2027, 7],
+  ['Max Verstappen', 'NED', 'rbr', 97, 96, 93, 95, 97, 91, 29, 97, 55, 2028, 4],
+  ['Isack Hadjar', 'FRA', 'rbr', 89, 85, 84, 85, 85, 82, 22, 93, 5, 2027, 0],
+  ['Lando Norris', 'GBR', 'mcl', 94, 89, 90, 88, 88, 88, 27, 95, 35, 2030, 1],
+  ['Oscar Piastri', 'AUS', 'mcl', 92, 88, 90, 89, 86, 86, 25, 95, 25, 2028, 0],
+  ['Liam Lawson', 'NZL', 'rb', 86, 86, 83, 84, 84, 80, 24, 89, 3, 2027, 0],
+  ['Arvid Lindblad', 'GBR', 'rb', 85, 83, 82, 82, 82, 78, 19, 93, 1.5, 2028, 0],
+  ['Pierre Gasly', 'FRA', 'alp', 87, 87, 86, 88, 86, 87, 30, 88, 10, 2028, 0],
+  ['Franco Colapinto', 'ARG', 'alp', 83, 84, 81, 80, 82, 78, 23, 87, 2, 2027, 0],
+  ['Oliver Bearman', 'GBR', 'haa', 86, 86, 83, 83, 84, 80, 21, 92, 3, 2027, 0],
+  ['Rafael Câmara', 'BRA', 'haa', 82, 80, 80, 79, 80, 76, 21, 91, 1, 2028, 0],
+  ['Nico Hülkenberg', 'ALE', 'aud', 86, 85, 87, 89, 85, 90, 39, 87, 7, 2027, 0],
+  ['Gabriel Bortoleto', 'BRA', 'aud', 86, 84, 84, 85, 84, 82, 22, 92, 2, 2028, 0],
+  ['Alexander Albon', 'TAI', 'wil', 88, 87, 88, 88, 86, 88, 30, 89, 10, 2027, 0],
+  ['Carlos Sainz', 'ESP', 'wil', 89, 88, 90, 90, 88, 91, 32, 90, 12, 2027, 0],
+  ['Fernando Alonso', 'ESP', 'amr', 89, 96, 92, 92, 94, 93, 45, 90, 20, 2027, 2],
+  ['Lance Stroll', 'CAN', 'amr', 81, 82, 83, 80, 84, 79, 28, 82, 10, 2028, 0],
+  ['Sergio Pérez', 'MEX', 'cad', 84, 86, 91, 81, 83, 86, 36, 85, 8, 2027, 0],
+  ['Valtteri Bottas', 'FIN', 'cad', 85, 82, 87, 86, 83, 88, 37, 86, 6, 2027, 0],
+  // Sem vaga titular em 2027 (reservas, ex-titulares e categorias de base)
+  ['Yuki Tsunoda', 'JPN', null, 85, 84, 81, 80, 83, 80, 26, 87, 3, 0, 0],
+  ['Esteban Ocon', 'FRA', null, 84, 84, 85, 85, 84, 84, 30, 85, 4, 0, 0],
+  ['Nikola Tsolov', 'BUL', null, 80, 78, 78, 77, 78, 74, 20, 93, 0.8, 0, 0],
+  ['Colton Herta', 'EUA', null, 82, 84, 80, 80, 81, 82, 26, 85, 1.5, 0, 0],
+  ['Ryo Hirakawa', 'JPN', null, 79, 79, 81, 82, 78, 80, 32, 81, 1, 0, 0],
+  ['Jack Doohan', 'AUS', null, 79, 78, 78, 76, 77, 76, 24, 84, 1, 0, 0],
+  ['Felipe Drugovich', 'BRA', null, 80, 79, 82, 82, 79, 81, 26, 83, 1, 0, 0],
+  ['Paul Aron', 'EST', null, 80, 78, 79, 79, 78, 77, 22, 88, 0.8, 0, 0],
 ];
+
+// Campeonato real de 2026 (histórico inicial)
+DATA.HISTORY_2026 = { season: 2026, champion: 'Kimi Antonelli', constructors: ['mer', 'fer', 'rbr', 'mcl', 'rb', 'alp', 'haa', 'aud', 'wil', 'amr', 'cad'], points: [736, 545, 485, 484, 116, 89, 32, 29, 16, 7, 0] };
+
+DATA.DIFFICULTY = {
+  normal: { name: 'Equilibrado', desc: 'Diretoria paciente, rivais evoluem um pouco mais devagar e o caixa inicial é maior.', conf: 70, confLoss: 0.75, aiDev: 0.93, cash: 1.3, corr: 1.0 },
+  hard: { name: 'Difícil', desc: 'Diretoria impaciente, rivais mais eficientes, menos dinheiro e correlação do túnel pior.', conf: 45, confLoss: 1.35, aiDev: 1.07, cash: 0.8, corr: 0.95 },
+};
 
 DATA.FIRST = ['Ana', 'James', 'Paolo', 'Hiro', 'Clara', 'Ben', 'Sofia', 'Lars', 'Mia', 'Rui', 'Tom', 'Ines', 'Dan', 'Yara', 'Karl', 'Leo', 'Nina', 'Adam', 'Elif', 'Joon', 'Pedro', 'Hanna', 'Sam', 'Marta'];
 DATA.LAST = ['Whitmore', 'Okafor', 'Bianchi', 'Sato', 'Lindgren', 'Harper', 'Costa', 'Novak', 'Keller', 'Duarte', 'Fairbank', 'Moreau', 'Kowal', 'Ibsen', 'Ashford', 'Mendes', 'Varga', 'Lund', 'Prost', 'Arden', 'Kim', 'Rossi', 'Quinn', 'Silva'];

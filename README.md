@@ -4,7 +4,13 @@ Jogo de navegador em que você é o chefe de uma equipe de Fórmula 1, no estilo
 
 **Como jogar:** abra o `index.html` no navegador (funciona direto do arquivo, sem servidor nem instalação). O progresso fica salvo no navegador, e dá para exportar ou importar o save pelo menu ☰.
 
-Equipes, pilotos, profissionais e fornecedores de motor são fictícios. Os 24 circuitos são reais, cada um com seu perfil.
+A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **grid real**: as 11 equipes, os 22 pilotos confirmados e os fornecedores de motor (Mercedes, Ferrari, Red Bull Ford, Honda e Audi). O ponto de partida vem do campeonato real de 2026 (Mercedes campeã, Antonelli campeão), que define a cota de túnel e a meta de cada equipe. Avaliações de pilotos, orçamentos e o desempenho dos carros são estimativas do jogo. Profissionais técnicos e patrocinadores são fictícios. Os 24 circuitos são reais, cada um com seu perfil.
+
+## Começando
+- **Escolha uma equipe do grid** ou **crie a sua**: nome, sede, cor, motor cliente e dois pilotos entre os que ficaram sem vaga titular. A equipe criada entra como 12ª do grid, com carro de estreante e a maior cota de túnel.
+- **Dificuldade:**
+  - *Equilibrado:* diretoria paciente, caixa inicial maior e rivais que evoluem um pouco mais devagar.
+  - *Difícil:* diretoria impaciente, menos dinheiro, rivais mais eficientes e correlação do túnel pior.
 
 ## O que faz o jogo diferente
 

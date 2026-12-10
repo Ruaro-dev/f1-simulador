@@ -113,7 +113,7 @@ W_UI.toQuali = () => { S.wk.phase = 'quali'; G.save(); };
 W_UI.quali = function () {
   const wk = S.wk; const seg = wk.qualiSeg;
   const names = ['Q1', 'Q2', 'Q3'];
-  const inSeg = (id) => seg === 0 || (wk.quali[seg - 1] && wk.quali[seg - 1].slice(0, seg === 1 ? 16 : 10).some((r) => r.id === id));
+  const inSeg = (id) => seg === 0 || (wk.quali[seg - 1] && wk.quali[seg - 1].slice(0, W.qKeep(seg)).some((r) => r.id === id));
   const controls = wk.cars.map((c, seat) => {
     const d = G.driver(c.driverId);
     if (!inSeg(d.id)) return `<div class="card"><h3>${U.esc(d.name)}</h3><p class="muted">Eliminado.</p></div>`;
@@ -123,11 +123,11 @@ W_UI.quali = function () {
       <p class="muted small">Duas tentativas: mais chance de acertar a volta e pista mais emborrachada, mas gasta um jogo novo extra.</p></div>`;
   }).join('');
   const tables = (wk.quali || []).map((res, i) => {
-    const cut = i === 0 ? 16 : i === 1 ? 10 : 99;
+    const cut = i === 0 ? W.qKeep(1) : i === 1 ? W.qKeep(2) : 99;
     const best = res[0].t;
     return h.card(names[i], `<table class="tbl small">${res.map((r, j) => `<tr class="${r.team === S.myTeam ? 'me' : ''} ${j === cut ? 'cut' : ''}"><td>${j + 1}</td><td>${h.drv(G.driver(r.id))}</td><td class="r">${r.t === Infinity ? `<span class="bad">${r.note}</span>` : j ? U.gap(r.t - best) : U.lap(r.t)}</td></tr>`).join('')}</table>`);
   }).reverse().join('');
-  return `${W_UI.forecast()}<div class="grid g3">${controls}${h.card(names[seg], `<p class="small">${seg === 0 ? '22 carros, 6 eliminados.' : seg === 1 ? '16 carros, 6 eliminados.' : 'Os 10 mais rápidos disputam a pole.'}${wk.weather.wet[3] ? ' <b class="warn">Classificação com pista molhada.</b>' : ''}</p>${h.btn('runQ', 'Rodar ' + names[seg] + ' ›', 'primary')}`)}</div><div class="grid g3">${tables}</div>`;
+  return `${W_UI.forecast()}<div class="grid g3">${controls}${h.card(names[seg], `<p class="small">${seg === 0 ? `${W.qKeep(1) + 6} carros, 6 eliminados.` : seg === 1 ? `${W.qKeep(1)} carros, ${W.qKeep(1) - 10} eliminados.` : 'Os 10 mais rápidos disputam a pole.'}${wk.weather.wet[3] ? ' <b class="warn">Classificação com pista molhada.</b>' : ''}</p>${h.btn('runQ', 'Rodar ' + names[seg] + ' ›', 'primary')}`)}</div><div class="grid g3">${tables}</div>`;
 };
 W_UI.qRuns = (ds) => { S.wk.qChoice[+ds.seat][S.wk.qualiSeg] = +ds.n; };
 W_UI.runQ = () => { W.runQualiSeg(); };

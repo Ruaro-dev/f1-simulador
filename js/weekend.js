@@ -218,6 +218,8 @@ W.runFP = function () {
 };
 
 // ---------- Classificação ----------
+// quantos avançam para o segmento seg (1 = Q2, 2 = Q3)
+W.qKeep = (seg) => { const n = S.drivers.filter((d) => d.team).length; return seg === 1 ? n - 6 : 10; };
 W.qualiLap = function (d, team, seat, seg, run, wet) {
   const tr = W.track(); const wk = S.wk; const isMe = team.id === S.myTeam;
   const car = G.teamCar(team, seat);
@@ -240,7 +242,7 @@ W.runQualiSeg = function () {
   const wet = wk.weather.wet[3];
   let field;
   if (seg === 0) field = S.drivers.filter((d) => d.team).map((d) => d.id);
-  else field = wk.quali[seg - 1].slice(0, seg === 1 ? 16 : 10).map((r) => r.id);
+  else field = wk.quali[seg - 1].slice(0, W.qKeep(seg)).map((r) => r.id);
   const res = [];
   for (const id of field) {
     const d = G.driver(id); const team = G.team(d.team); const seat = d.seat;
@@ -261,7 +263,7 @@ W.runQualiSeg = function () {
 
 W.buildGrid = function () {
   const wk = S.wk; const q = wk.quali;
-  const order = [...q[2].map((r) => r.id), ...q[1].slice(10).map((r) => r.id), ...q[0].slice(16).map((r) => r.id)];
+  const order = [...q[2].map((r) => r.id), ...q[1].slice(W.qKeep(2)).map((r) => r.id), ...q[0].slice(W.qKeep(1)).map((r) => r.id)];
   const pens = {};
   for (const id of order) {
     const d = G.driver(id);
@@ -713,7 +715,7 @@ W.postRace = function () {
   }
   // confiança da diretoria
   const pos = G.teamPos(me.id);
-  const dc = pos <= me.expect ? 1 : -0.45 * Math.min(3, pos - me.expect);
+  const dc = pos <= me.expect ? 1 : -0.45 * Math.min(3, pos - me.expect) * G.diff().confLoss;
   m.confidence = U.clamp(m.confidence + dc + (myPts > 0 ? 0.5 : 0), 0, 100);
   G.checkFired();
   // análise de desempenho (dados de GPS)

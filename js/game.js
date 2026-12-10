@@ -13,47 +13,73 @@ function makeStaff(role, rating, teamId) {
 }
 
 function makeDriver(row, season) {
-  const [name, nat, team, pace, craft, tyre, cons, wet, fb, age, pot, salary, end] = row;
-  return { id: U.uid('dr'), name, nat, team, seat: 0, pace, craft, tyre, cons, wet, fb, age, pot, salary, end: end || season, morale: 70, stats: G.blankStats(), career: { wins: 0, podiums: 0, starts: 0, titles: 0 } };
+  const [name, nat, team, pace, craft, tyre, cons, wet, fb, age, pot, salary, end, titles] = row;
+  return { id: U.uid('dr'), name, nat, team, seat: 0, pace, craft, tyre, cons, wet, fb, age, pot, salary, end: end || season, morale: 70, stats: G.blankStats(), career: { wins: 0, podiums: 0, starts: 0, titles: titles || 0 } };
 }
 
 G.blankStats = () => ({ points: 0, wins: 0, podiums: 0, starts: 0, dnf: 0, best: 99, beatsTeammate: 0 });
 
-G.newGame = function (teamId, manager) {
-  const season = 2026;
+G.atrFor = (pos) => 0.70 + 0.05 * (pos - 1);
+G.prizeFor = (pos) => DATA.RULES.prize[Math.min(pos, DATA.RULES.prize.length) - 1];
+G.nTeams = () => S.teams.length;
+G.diff = () => DATA.DIFFICULTY[(S && S.diff) || 'normal'];
+
+// opts: { diff: 'normal'|'hard', custom: { name, short, color, pu, base, drivers: [nome, nome] } }
+G.newGame = function (teamId, manager, opts = {}) {
+  const season = DATA.RULES.startSeason;
   S = {
-    v: 1, manager: manager || 'Chefe de equipe', season, week: 1, raceIdx: 0, myTeam: teamId,
-    ceiling: DATA.RULES.ceilingStart, regsStart: 2026,
+    v: 2, manager: manager || 'Chefe de equipe', season, week: 1, raceIdx: 0, myTeam: teamId, diff: opts.diff || 'normal',
+    ceiling: DATA.RULES.ceilingStart * Math.pow(1.07, season - DATA.RULES.regsStart), regsStart: DATA.RULES.regsStart,
     calendar: U.clone(DATA.TRACKS),
     pu: U.clone(DATA.PU),
     teams: [], drivers: [], staffMarket: [], results: [], inbox: [], weekLog: [], gameOver: null, wk: null,
   };
-  DATA.TEAMS.forEach((t, i) => {
+  const teamDefs = U.clone(DATA.TEAMS);
+  if (opts.custom) {
+    const c = opts.custom;
+    teamDefs.push({ ...U.clone(DATA.CUSTOM_TEAM), id: 'cus', name: c.name || 'Minha Equipe', short: (c.short || c.name || 'EQP').slice(0, 3).toUpperCase(), color: c.color || '#ffb020', pu: c.pu || 'ferrari', base: c.base || 'Brasil', expect: teamDefs.length + 1 });
+    S.myTeam = teamId = 'cus';
+  }
+  teamDefs.forEach((t, i) => {
     const team = U.clone(t);
-    team.points = 0; team.prevPos = t.expect; team.atr = DATA.RULES.atrScale[t.expect - 1];
+    team.points = 0; team.prevPos = t.expect; team.atr = G.atrFor(t.expect);
     team.nextPts = 0; team.history = [];
     const staff = {};
     for (const role in t.staff) staff[role] = makeStaff(role, t.staff[role], t.id);
     team.staff = staff;
-    team.revenue = t.sponsors + t.owner + DATA.RULES.prize[t.expect - 1];
+    team.revenue = t.sponsors + t.owner + G.prizeFor(t.expect);
     S.teams.push(team);
   });
   // pilotos
   const bySeat = {};
   DATA.DRIVERS.forEach((row) => {
     const d = makeDriver(row, season);
+    if (opts.custom && (opts.custom.drivers || []).includes(d.name) && !d.team) { d.team = 'cus'; d.end = season + 1; d.salary = Math.max(1, G.salaryDemand(d)); }
     if (d.team) { bySeat[d.team] = (bySeat[d.team] || 0); d.seat = bySeat[d.team]++; }
     else { d.end = 0; d.salary = Math.max(0.6, d.salary); }
     S.drivers.push(d);
   });
+  // equipe criada sem dois pilotos escolhidos: completa com os melhores agentes livres baratos
+  if (opts.custom) {
+    while (G.teamDrivers('cus').length < 2) {
+      const d = S.drivers.filter((x) => !x.team).sort((a, b) => G.overall(b) - G.overall(a))[0];
+      d.team = 'cus'; d.seat = G.teamDrivers('cus').length; d.end = season + 1; d.salary = Math.max(1, G.salaryDemand(d));
+    }
+  }
+  // histórico real de 2026
+  const H = DATA.HISTORY_2026;
+  S.results.push({ season: H.season, champion: H.champion, constructors: H.constructors.map((id, i) => ({ id, name: (DATA.TEAMS.find((t) => t.id === id) || {}).name, points: H.points[i] })), myPos: opts.custom ? null : H.constructors.indexOf(teamId) + 1 });
   // estado do jogador
   const me = G.team(teamId);
+  const df = G.diff();
+  me.cash = +(me.cash * df.cash).toFixed(1);
+  me.corr = me.corr * df.corr;
   S.my = {
     chassis: U.clone(me.car), chassisTyre: me.tyre, chassisWindow: me.window, chassisWeight: me.weight, chassisCool: me.cooling,
     parts: {}, fitted: [{}, {}], projects: [], orders: [], nextShare: 0.15, nextFocus: 'bal',
     cap: G.blankCap(), capex: 0, builds: [], corrEst: 1.0, corrN: 0,
     pus: [[{ n: 1, km: 0 }], [{ n: 1, km: 0 }]], puFit: [0, 0], oldPuFP: true,
-    pitTraining: 'normal', confidence: 60, hc: me.headcount, nextPts: 0, sponsors: [], rookieFP: [0, 0], analysis: null, idle: { wt: 0, cfd: 0 },
+    pitTraining: 'normal', confidence: df.conf, hc: me.headcount, nextPts: 0, sponsors: [], rookieFP: [0, 0], analysis: null, idle: { wt: 0, cfd: 0 },
     seasonLog: [],
   };
   for (const type of PART_TYPES) {
@@ -63,7 +89,10 @@ G.newGame = function (teamId, manager) {
   }
   S.my.sponsors = G.genSponsors(me);
   G.genStaffMarket();
-  G.msg('Bem-vindo à ' + me.name, `A diretoria espera <b>${U.ord(me.expect)}</b> no campeonato de construtores. O regulamento de 2026 começa do zero: os carros estão longe do teto de desenvolvimento, então cada atualização rende mais agora do que vai render daqui a três anos.<br><br>O teto de gastos é de <b>${U.money(DATA.RULES.costCap)}</b>. Seu tempo de túnel e de CFD é limitado pela ATR: <b>${U.pct(me.atr)}</b> da cota-base, porque terminou em ${U.ord(me.prevPos)} no ano passado.`, 'info');
+  const intro = opts.custom
+    ? `Bem-vindo à F1: a <b>${U.esc(me.name)}</b> é a 12ª equipe do grid. Ninguém espera muito no primeiro ano — a diretoria quer ver evolução. Como estreante, você tem a maior cota de túnel e CFD do grid (<b>${U.pct(me.atr)}</b>).`
+    : `A diretoria espera <b>${U.ord(me.expect)}</b> no campeonato de construtores. A equipe terminou 2026 em ${U.ord(me.prevPos)}, por isso tem <b>${U.pct(me.atr)}</b> da cota-base de túnel e CFD (ATR).`;
+  G.msg('Bem-vindo, ' + U.esc(S.manager), `${intro}<br><br>Este é o 2º ano do regulamento de 2026: os carros ainda estão longe do teto de desenvolvimento, então cada atualização rende mais agora do que vai render daqui a três anos. O teto de gastos é de <b>${U.money(DATA.RULES.costCap)}</b>.<br><br>Dificuldade: <b>${df.name}</b>.`, 'info');
   G.save();
 };
 
@@ -83,8 +112,8 @@ G.genSponsors = function (team) {
     sp.value = +(total * share).toFixed(1);
     sp.bonus = +(sp.bonus * ratio).toFixed(1);
     sp.years = U.ri(1, 3);
-    if (sp.obj === 'conPos') sp.target = Math.min(11, team.expect + U.ri(0, 1));
-    if (sp.obj === 'points') sp.target = Math.max(5, Math.round((12 - team.expect) * 28 * U.r(0.7, 1.0)));
+    if (sp.obj === 'conPos') sp.target = Math.min(S.teams.length, team.expect + U.ri(0, 1));
+    if (sp.obj === 'points') sp.target = Math.max(5, Math.round((S.teams.length + 1 - team.expect) * 28 * U.r(0.7, 1.0)));
     if (sp.obj === 'podiums') sp.target = team.expect <= 4 ? U.ri(3, 8) : 1;
     if (sp.obj === 'finishes') sp.target = U.ri(34, 42);
     out.push(sp);
@@ -299,7 +328,7 @@ G.weeklyBudget = function () {
   const me = G.me(); const m = S.my;
   const staff = G.staffCapSplit();
   const drivers = U.sum(G.myDrivers(), (d) => d.salary);
-  const income = (U.sum(m.sponsors, (s) => s.value) + me.owner + DATA.RULES.prize[me.prevPos - 1]) / 52;
+  const income = (U.sum(m.sponsors, (s) => s.value) + me.owner + G.prizeFor(me.prevPos)) / 52;
   const capW = m.hc * 0.085 / 52 + staff.inCap / 52 + 0.55 + (m.pitTraining === 'intense' ? 0.04 : 0);
   const outW = staff.outCap / 52 + drivers / 52 + (me.works ? 0 : S.pu[me.pu].lease / 52) + 0.25;
   return { income, capW, outW };
@@ -402,7 +431,7 @@ G.aiDevelop = function () {
     const budget = Math.sqrt(U.clamp(avail / DATA.RULES.costCap, 0.6, 1));
     const res = t.atr * budget * (0.8 + t.staff.aero.rating / 250) * (0.72 + t.staff.td.rating / 400);
     for (const k of AERO_KEYS) {
-      let g = 5.0 * res * (1 - share) * Math.max(0.08, 1 - t.car[k] / S.ceiling) * U.r(0, 2) * t.corr;
+      let g = 5.0 * G.diff().aiDev * res * (1 - share) * Math.max(0.08, 1 - t.car[k] / S.ceiling) * U.r(0, 2) * t.corr;
       if (U.chance(0.03)) g = -U.r(2, 12);
       t.car[k] += g;
     }
@@ -427,7 +456,7 @@ G.preseasonTest = function () {
 
 G.midSeason = function () {
   const st = G.standings();
-  st.forEach((t, i) => { t.atr = DATA.RULES.atrScale[i] * (t.atrPenalty || 1); });
+  st.forEach((t, i) => { t.atr = G.atrFor(i + 1) * (t.atrPenalty || 1); });
   const me = G.me();
   G.msg('Novo período de ATR', `A cota aerodinâmica do 2º semestre foi recalculada pela classificação atual. Você está em ${U.ord(G.teamPos(me.id))}: agora tem <b>${U.pct(me.atr)}</b> da cota-base de túnel e CFD.`, 'info');
   // ADUO: fabricantes de UP muito atrás ganham oportunidade extra de atualização
@@ -444,7 +473,7 @@ G.midSeason = function () {
 G.ownerRescue = function () {
   const me = G.me();
   const inj = 30;
-  me.cash += inj; S.my.confidence -= 12;
+  me.cash += inj; S.my.confidence -= 12 * G.diff().confLoss;
   G.msg('Aporte emergencial da diretoria', `O caixa ficou negativo. O proprietário injetou ${U.money(inj)}, mas a confiança na sua gestão caiu.`, 'bad');
   G.checkFired();
 };
@@ -465,7 +494,7 @@ G.salaryDemand = (d) => {
 
 G.teamAttractiveness = function (tid) {
   const pos = S.raceIdx > 3 ? G.teamPos(tid) : G.team(tid).prevPos;
-  return (12 - pos) / 11;
+  const n = S.teams.length; return (n + 1 - pos) / n;
 };
 
 G.evaluateOffer = function (d, salary, years, status) {
@@ -575,7 +604,7 @@ G.endSeason = function () {
     else {
       const cands = DATA.SPONSORS.filter((x) => x.tier === sp.tier && !m.sponsors.some((y) => y.name === x.name) && !keep.some((y) => y.name === x.name));
       const repl = U.clone(cands.length ? U.pick(cands) : sp);
-      const scale = (12 - pos) / (12 - me.expect);
+      const scale = (S.teams.length + 1 - pos) / (S.teams.length + 1 - me.expect);
       repl.value = +(sp.value * U.clamp(scale, 0.6, 1.3) * U.r(0.85, 1.05)).toFixed(1); repl.bonus = +(repl.value * 0.2).toFixed(1); repl.years = U.ri(1, 3);
       if (repl.obj === 'conPos') repl.target = Math.min(11, pos + 1);
       keep.push(repl); report.push(`${sp.name} saiu. Novo parceiro: ${repl.name} (${U.money(repl.value)}/ano).`);
@@ -583,7 +612,7 @@ G.endSeason = function () {
   }
   m.sponsors = keep;
   // confiança
-  const dConf = pos <= me.expect ? 12 + (me.expect - pos) * 5 : -(pos - me.expect) * 6;
+  const dConf = Math.round(pos <= me.expect ? 12 + (me.expect - pos) * 5 : -(pos - me.expect) * 6 * G.diff().confLoss);
   m.confidence = U.clamp(m.confidence + dConf, 0, 100);
   report.push(`Confiança da diretoria: ${dConf >= 0 ? '+' : ''}${dConf} → ${Math.round(m.confidence)}.`);
   // quota de TL1 com novatos
@@ -591,7 +620,7 @@ G.endSeason = function () {
   G.checkFired();
   // registro
   S.results.push({ season: S.season, champion: champ && champ.name, constructors: st.map((t) => ({ id: t.id, name: t.name, points: t.points })), myPos: pos });
-  st.forEach((t, i) => { t.expect = U.clamp(Math.round((2 * (i + 1) + t.expect) / 3), 1, 11); t.prevPos = i + 1; t.atr = DATA.RULES.atrScale[i] * (t.id === me.id ? atrPen : 1); t.history.push({ season: S.season, pos: i + 1, points: t.points }); t.revenue = t.sponsors + t.owner + DATA.RULES.prize[i]; });
+  st.forEach((t, i) => { t.expect = U.clamp(Math.round((2 * (i + 1) + t.expect) / 3), 1, S.teams.length); t.prevPos = i + 1; t.atr = G.atrFor(i + 1) * (t.id === me.id ? atrPen : 1); t.history.push({ season: S.season, pos: i + 1, points: t.points }); t.revenue = t.sponsors + t.owner + G.prizeFor(i + 1); });
   // novo carro
   const nextSeason = S.season + 1;
   const newRegs = (nextSeason - S.regsStart) % DATA.RULES.regsCycle === 0;

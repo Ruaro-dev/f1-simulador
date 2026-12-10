@@ -1,5 +1,5 @@
 // Interface
-const UI = { tab: 'home', modal: null, toast: null, timer: null, speed: 0, sel: { np: { type: 'floor', dir: 'high', amb: 'mod', parent: null }, order: {}, newTeam: 'hol', manager: '' } };
+const UI = { tab: 'home', modal: null, toast: null, timer: null, speed: 0, sel: { np: { type: 'floor', dir: 'high', amb: 'mod', parent: null }, order: {}, newTeam: 'mcl', manager: '', diff: 'normal', custom: { name: '', color: '#ffb020', pu: 'ferrari', base: 'São Paulo, BRA', drivers: ['Felipe Drugovich', 'Yuki Tsunoda'] } } };
 
 const $app = () => document.getElementById('app');
 const TABS = [
@@ -35,16 +35,31 @@ UI.render = function () {
 };
 
 UI.title = function () {
-  const sel = UI.sel.newTeam;
+  const sel = UI.sel.newTeam; const cu = UI.sel.custom;
   const t = DATA.TEAMS.find((x) => x.id === sel);
-  const diff = (e) => e <= 3 ? 'Pressão máxima' : e <= 6 ? 'Equilibrado' : e <= 9 ? 'Desafiador' : 'Muito difícil';
+  const tag = (e) => e <= 3 ? 'Brigar pelo título' : e <= 6 ? 'Pelotão intermediário' : e <= 9 ? 'Sair do fundo' : 'Reconstrução';
+  const free = DATA.DRIVERS.filter((d) => !d[2]);
+  const freeOpts = free.map((d) => [d[0], `${d[0]} (${d[1]}, ${d[9]} anos)`]);
+  const info = sel === 'custom'
+    ? `<div class="form custom">
+        <label>Nome da equipe <input data-chg="cu.name" value="${U.esc(cu.name)}" placeholder="Ex.: Equipe Interlagos" maxlength="28"></label>
+        <label>Sede <input data-chg="cu.base" value="${U.esc(cu.base)}" maxlength="30"></label>
+        <label>Cor <input type="color" data-chg="cu.color" value="${U.esc(cu.color)}"></label>
+        <label>Motor (cliente) ${h.sel('cu.pu', Object.entries(DATA.PU).filter(([k]) => k !== 'audi').map(([k, p]) => [k, p.name]), cu.pu)}</label>
+        <label>Piloto 1 ${h.sel('cu.d0', freeOpts, cu.drivers[0])}</label>
+        <label>Piloto 2 ${h.sel('cu.d1', freeOpts, cu.drivers[1])}</label>
+      </div><p class="small muted">A equipe nova entra como 12ª do grid, com carro de estreante, a maior cota de túnel e um proprietário disposto a investir. Os pilotos saem de quem ficou sem vaga titular em 2027.${cu.drivers[0] === cu.drivers[1] ? ' <b class="warn">Escolha dois pilotos diferentes.</b>' : ''}</p>`
+    : `<div class="tinfo"><b style="color:${t.color}">${t.name}</b> · ${t.base} · ${U.ord(t.expect)} em 2026<br>Orçamento anual ≈ ${U.money(t.sponsors + t.owner + DATA.RULES.prize[t.expect - 1])} · funcionários ${t.headcount} · túnel ${t.fac.tunnel} · simulador ${t.fac.sim} · motor ${DATA.PU[t.pu].name}<br>Pilotos: ${DATA.DRIVERS.filter((d) => d[2] === t.id).map((d) => d[0]).join(' e ')}</div>`;
   return `<div class="title">
-    <div class="hero"><div class="kicker">Temporada 2026 · novo regulamento</div><h1>Paddock<span>Manager</span></h1>
+    <div class="hero"><div class="kicker">Temporada ${DATA.RULES.startSeason} · grid real</div><h1>Paddock<span>Manager</span></h1>
     <p>Você é o chefe de equipe. Sem botão de “+1 de aerodinâmica”: cada atualização sai do túnel com uma estimativa que pode não se confirmar na pista, o tempo de túnel é racionado pela classificação, o teto de gastos limita cada peça fabricada e o domingo se decide em pneus, paradas e safety cars.</p>
+    <p class="small muted">Equipes, pilotos e motores são os do grid de 2027. Avaliações, orçamentos e desempenho dos carros são estimativas do jogo.</p>
     ${G.hasSave() ? `<div class="row">${h.btn('continue', 'Continuar carreira', 'primary')} ${h.btn('wipe', 'Apagar save', 'ghost')}</div>` : ''}</div>
-    <div class="pick"><h3>Escolha sua equipe</h3><div class="teams">${DATA.TEAMS.map((x) => `<button class="tcard ${x.id === sel ? 'on' : ''}" data-act="pickTeam" data-id="${x.id}" style="--tc:${x.color}"><b>${x.name}</b><span>Meta: ${U.ord(x.expect)} · UP ${DATA.PU[x.pu].name}${x.works ? ' (fábrica)' : ''}</span><em>${diff(x.expect)}</em></button>`).join('')}</div>
-    <div class="tinfo"><b style="color:${t.color}">${t.name}</b> · ${t.base}<br>Orçamento anual ≈ ${U.money(t.sponsors + t.owner + DATA.RULES.prize[t.expect - 1])} · funcionários ${t.headcount} · túnel ${t.fac.tunnel} · simulador ${t.fac.sim}<br>Pilotos: ${DATA.DRIVERS.filter((d) => d[2] === t.id).map((d) => d[0]).join(' e ')}</div>
-    <div class="row"><input id="mgr" placeholder="Seu nome" value="${U.esc(UI.sel.manager)}" data-chg="mgr"> ${h.btn('newGame', 'Assumir a equipe', 'primary')}</div></div>
+    <div class="pick"><h3>Escolha sua equipe</h3><div class="teams">${DATA.TEAMS.map((x) => `<button class="tcard ${x.id === sel ? 'on' : ''}" data-act="pickTeam" data-id="${x.id}" style="--tc:${x.color}"><b>${x.name}</b><span>${U.ord(x.expect)} em 2026 · motor ${DATA.PU[x.pu].name}${x.works ? ' (fábrica)' : ''}</span><em>${tag(x.expect)}</em></button>`).join('')}
+      <button class="tcard new ${sel === 'custom' ? 'on' : ''}" data-act="pickTeam" data-id="custom" style="--tc:${cu.color}"><b>+ Criar equipe</b><span>Nova inscrição, 12ª do grid</span><em>Do zero</em></button></div>
+    ${info}
+    <h3>Dificuldade</h3><div class="diffs">${Object.entries(DATA.DIFFICULTY).map(([k, d]) => `<button class="tcard ${UI.sel.diff === k ? 'on' : ''}" data-act="pickDiff" data-id="${k}" style="--tc:${k === 'hard' ? '#ff5a52' : '#3ddc84'}"><b>${d.name}</b><span>${d.desc}</span></button>`).join('')}</div>
+    <div class="row"><input id="mgr" placeholder="Seu nome" value="${U.esc(UI.sel.manager)}" data-chg="mgr"> ${h.btn('newGame', sel === 'custom' ? 'Fundar a equipe' : 'Assumir a equipe', 'primary')}</div></div>
   </div>`;
 };
 
@@ -272,7 +287,7 @@ UI.finance = function () {
       <table class="tbl">${Object.entries(m.cap).map(([k, v]) => `<tr><td>${labels[k] || k}</td><td class="r">${U.money(v)}</td></tr>`).join('')}</table>
       <p class="muted small">A projeção considera folha, estrutura, uso do túnel e logística até o fim do ano — não inclui peças ainda não encomendadas nem batidas. Estouro até 5%: multa e −10% de túnel. Acima: punição grave e perda de pontos.</p>`)}
     ${h.card('Fluxo de caixa', `<div class="stats">${h.stat('Receita/semana', U.money(b.income))}${h.stat('Custos no teto/sem.', U.money(b.capW))}${h.stat('Fora do teto/sem.', U.money(b.outW), 'pilotos, top 3 salários, UP, marketing')}${h.stat('Caixa', U.money(me.cash))}</div>
-      <p class="small">Receita anual: patrocínio ${U.money(U.sum(m.sponsors, (s) => s.value))} · proprietário ${U.money(me.owner)} · prêmio pela ${U.ord(me.prevPos)} posição ${U.money(DATA.RULES.prize[me.prevPos - 1])}.</p>
+      <p class="small">Receita anual: patrocínio ${U.money(U.sum(m.sponsors, (s) => s.value))} · proprietário ${U.money(me.owner)} · prêmio pela ${U.ord(me.prevPos)} posição ${U.money(G.prizeFor(me.prevPos))}.</p>
       <p class="muted small">Equipes pequenas muitas vezes nem conseguem gastar até o teto: o limite real é o caixa.</p>`)}
     ${h.card('Patrocinadores', `<table class="tbl"><tr><th>Marca</th><th>Valor/ano</th><th>Meta</th><th>Atual</th><th>Bônus</th><th>Anos</th></tr>${m.sponsors.map((sp) => { const o = G.sponsorObjective(sp); return `<tr><td>${U.esc(sp.name)}<br><small class="muted">${{ title: 'principal', primary: 'primário', secondary: 'secundário' }[sp.tier]}</small></td><td>${U.money(sp.value)}</td><td class="small">${o.txt}</td><td class="${o.ok ? 'good' : ''}">${o.cur}</td><td>${U.money(sp.bonus)}</td><td>${sp.years}</td></tr>`; }).join('')}</table>`)}
     ${h.card('Instalações (capex) ' + h.tip('Investimento em instalações fica fora do teto, mas tem limite próprio por temporada.'), `<p class="small">Limite da temporada: ${U.money(m.capex)} de ${U.money(DATA.RULES.capexLimit)} usados.</p><table class="tbl">${Object.entries(DATA.FACILITIES).map(([k, f]) => { const q = G.facilityQuote(k); const b2 = m.builds.find((x) => x.fac === k); return `<tr><td><b>${f.name}</b><br><small class="muted">${f.desc}</small></td><td>${h.attr(me.fac[k])}</td><td>${b2 ? `<small>obra: ${b2.weeks} sem.</small>` : h.btn('build', `${U.money(q.cost)} · ${q.weeks} sem.`, 'sm', { fac: k })}</td></tr>`; }).join('')}</table>`)}
@@ -294,7 +309,7 @@ UI.standings = function () {
   return `<div class="grid g2">
     ${h.card('Pilotos', `<table class="tbl"><tr><th>#</th><th>Piloto</th><th>V</th><th>P</th><th class="r">Pts</th></tr>${ds.map((d, i) => `<tr class="${d.team === S.myTeam ? 'me' : ''}"><td>${i + 1}</td><td>${h.drv(d)}</td><td>${d.stats.wins}</td><td>${d.stats.podiums}</td><td class="r">${d.stats.points}</td></tr>`).join('')}</table>`)}
     ${h.card('Construtores', `<table class="tbl">${G.standings().map((t, i) => `<tr class="${t.id === S.myTeam ? 'me' : ''}"><td>${i + 1}</td><td>${h.team(t)}</td><td class="small muted">${S.pu[t.pu].name}</td><td class="r">${t.points}</td></tr>`).join('')}</table>
-      ${hist.length ? `<h4>Histórico</h4><table class="tbl">${hist.map((r) => `<tr><td>${r.season}</td><td>Campeão: ${U.esc(r.champion || '')}</td><td>Construtores: ${U.esc(r.constructors[0].name)}</td><td>Você: ${U.ord(r.myPos)}</td></tr>`).join('')}</table>` : ''}`)}
+      ${hist.length ? `<h4>Histórico</h4><table class="tbl">${hist.map((r) => `<tr><td>${r.season}</td><td>Campeão: ${U.esc(r.champion || '')}</td><td>Construtores: ${U.esc(r.constructors[0].name)}</td><td>${r.myPos ? 'Você: ' + U.ord(r.myPos) : ''}</td></tr>`).join('')}</table>` : ''}`)}
   </div>`;
 };
 
@@ -333,7 +348,15 @@ UI.modalHtml = function () {
 UI.act = function (act, ds, el, ev) {
   switch (act) {
     case 'pickTeam': UI.sel.newTeam = ds.id; break;
-    case 'newGame': G.newGame(UI.sel.newTeam, UI.sel.manager || 'Chefe de equipe'); UI.tab = 'home'; break;
+    case 'pickDiff': UI.sel.diff = ds.id; break;
+    case 'newGame': {
+      const cu = UI.sel.custom;
+      if (UI.sel.newTeam === 'custom') {
+        if (cu.drivers[0] === cu.drivers[1]) { UI.flash('Escolha dois pilotos diferentes.', 'warn'); return; }
+        G.newGame('cus', UI.sel.manager || 'Chefe de equipe', { diff: UI.sel.diff, custom: { ...cu, name: cu.name.trim() || 'Minha Equipe' } });
+      } else G.newGame(UI.sel.newTeam, UI.sel.manager || 'Chefe de equipe', { diff: UI.sel.diff });
+      UI.tab = 'home'; break;
+    }
     case 'continue': G.load(); break;
     case 'wipe': G.wipe(); break;
     case 'restart': G.wipe(); S = null; UI.modal = null; break;
@@ -381,6 +404,12 @@ UI.chg = function (key, val, el) {
   const ds = el.dataset;
   switch (key) {
     case 'mgr': UI.sel.manager = val; return;
+    case 'cu.name': UI.sel.custom.name = val; return;
+    case 'cu.base': UI.sel.custom.base = val; return;
+    case 'cu.color': UI.sel.custom.color = val; break;
+    case 'cu.pu': UI.sel.custom.pu = val; break;
+    case 'cu.d0': UI.sel.custom.drivers[0] = val; break;
+    case 'cu.d1': UI.sel.custom.drivers[1] = val; break;
     case 'np.type': UI.sel.np.type = val; UI.sel.np.dir = Object.keys(DATA.PARTS[val].dirs)[0]; UI.sel.np.parent = null; break;
     case 'np.dir': UI.sel.np.dir = val; break;
     case 'np.amb': UI.sel.np.amb = val; break;
@@ -413,4 +442,4 @@ UI.importSave = function (file) {
 
 document.addEventListener('click', (e) => { const el = e.target.closest('[data-act]'); if (!el) return; UI.act(el.dataset.act, el.dataset, el, e); });
 document.addEventListener('change', (e) => { const el = e.target.closest('[data-chg]'); if (!el) return; UI.chg(el.dataset.chg, el.value, el); });
-document.addEventListener('input', (e) => { const el = e.target; if (el.dataset && (el.dataset.chg === 'mgr' || el.dataset.chg === 'm.salary')) UI.chg(el.dataset.chg, el.value, el); });
+document.addEventListener('input', (e) => { const el = e.target; if (el.dataset && ['mgr', 'm.salary', 'cu.name', 'cu.base'].includes(el.dataset.chg)) UI.chg(el.dataset.chg, el.value, el); });
