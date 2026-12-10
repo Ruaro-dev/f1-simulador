@@ -18,19 +18,31 @@ O3.samplePath = function (tid, n) {
   for (let i = 0; i < n; i++) { const p = O3._pathEl.getPointAtLength(len * i / n); pts.push([p.x, p.y]); }
   return { pts, len };
 };
+// Curvatura com sinal ao longo de uma polilinha fechada, suavizada (gaussiana) para representar o arco
+// que o carro faz na curva — e não os vértices do traçado de origem.
+O3.curvature = function (pts, ds, sigmaM) {
+  const N = pts.length; const d = new Float64Array(N);
+  for (let i = 0; i < N; i++) {
+    const a = pts[i], b = pts[(i + 1) % N], c = pts[(i + 2) % N];
+    const h1 = Math.atan2(b[1] - a[1], b[0] - a[0]), h2 = Math.atan2(c[1] - b[1], c[0] - b[0]);
+    let x = h2 - h1; while (x > Math.PI) x -= 2 * Math.PI; while (x < -Math.PI) x += 2 * Math.PI;
+    d[(i + 1) % N] = x / ds;
+  }
+  const sg = Math.max(1, sigmaM / ds); const R = Math.ceil(sg * 3); const wts = []; let ws = 0;
+  for (let k = -R; k <= R; k++) { const w = Math.exp(-(k * k) / (2 * sg * sg)); wts.push(w); ws += w; }
+  const out = new Float64Array(N);
+  for (let i = 0; i < N; i++) { let acc = 0; for (let k = -R; k <= R; k++) acc += d[(i + k + N) % N] * wts[k + R]; out[i] = acc / ws; }
+  return out; // >0: curva para o lado da normal (-tz, tx)
+};
 O3.profile = function (tid) {
   if (O3._prof[tid]) return O3._prof[tid];
   const tr = DATA.TRACKS.find((t) => t.id === tid) || { km: 5 };
   const N = 1000; const { pts, len } = O3.samplePath(tid, N);
-  const k = tr.km * 1000 / len; const ds = tr.km * 1000 / N; const m = 3;
+  const k = tr.km * 1000 / len; const ds = tr.km * 1000 / N;
+  const P = pts.map(([x, y]) => [x * k, y * k]);
+  const kap = O3.curvature(P, ds, 16);
   const v = new Float64Array(N);
-  for (let i = 0; i < N; i++) {
-    const a = pts[(i - m + N) % N], b = pts[i], c = pts[(i + m) % N];
-    const ab = Math.hypot(b[0] - a[0], b[1] - a[1]) * k, bc = Math.hypot(c[0] - b[0], c[1] - b[1]) * k, ca = Math.hypot(a[0] - c[0], a[1] - c[1]) * k;
-    const area2 = Math.abs((b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1])) * k * k;
-    const R = area2 < 1e-6 ? 1e9 : (ab * bc * ca) / (2 * area2);
-    v[i] = Math.min(93, Math.sqrt(42 * R)); // ~4,3 g lateral, máx. ~335 km/h
-  }
+  for (let i = 0; i < N; i++) v[i] = Math.max(16, Math.min(93, Math.sqrt(40 / Math.max(1e-6, Math.abs(kap[i]))))); // ~4,7 g lateral; 58–335 km/h
   for (let pass = 0; pass < 2; pass++) {
     for (let i = 1; i < N * 2; i++) { const j = i % N, p = (i - 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[p] * v[p] + 2 * 11 * ds)); }  // aceleração
     for (let i = N * 2; i > 0; i--) { const j = i % N, nx = (i + 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[nx] * v[nx] + 2 * 42 * ds)); } // frenagem
@@ -188,15 +200,33 @@ O3.build = function (tid) {
   // amostras do traçado em metros
   const L = tr.km * 1000; const N = Math.min(3000, Math.round(L / 2.2));
   const { pts, len } = O3.samplePath(tid, N); const k = L / len;
-  const P = pts.map(([x, y]) => [x * k, y * k]);
-  const tang = P.map((p, i) => { const a = P[(i - 2 + N) % N], b = P[(i + 2) % N]; const dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; });
+  let P = pts.map(([x, y]) => [x * k, y * k]);
+  // arredonda só os vértices muito fechados dos dados de origem (raio mínimo ~11 m), para a pista de 15 m
+  // de largura não dar nó na curva; o resto do traçado fica intacto
+  { const dsq = L / N;
+    for (let it = 0; it < 80; it++) {
+      const kp = O3.curvature(P, dsq, 3); const bad = []; for (let i = 0; i < N; i++) if (Math.abs(kp[i]) > 1 / 11) bad.push(i);
+      if (!bad.length) break;
+      const Q = P.map((q) => q.slice()); const mark = new Uint8Array(N);
+      for (const i of bad) for (let d = -4; d <= 4; d++) mark[(i + d + N) % N] = 1;
+      for (let i = 0; i < N; i++) if (mark[i]) { const a = P[(i - 1 + N) % N], b = P[(i + 1) % N]; Q[i] = [(a[0] + 2 * P[i][0] + b[0]) / 4, (a[1] + 2 * P[i][1] + b[1]) / 4]; }
+      P = Q;
+    } }
+  // tangente suavizada (janela de ~20 m) e curvatura com sinal: evita serrilhado nos vértices do traçado de origem
+  const ds3 = L / N; const win = Math.max(2, Math.round(10 / ds3));
+  const tang = P.map((p, i) => { const a = P[(i - win + N) % N], b = P[(i + win) % N]; const dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; });
+  const kap3 = O3.curvature(P, ds3, 4);
+  // deslocamento lateral limitado pelo raio da curva: no lado de dentro de um grampo, muro/zebra/escape
+  // não podem passar do centro da curva (senão a faixa dobra sobre si mesma)
+  const offs = (j, lat) => { const kk = kap3[j]; if (kk * lat <= 0) return lat; const lim = 0.8 / Math.abs(kk); return Math.sign(lat) * Math.min(Math.abs(lat), lim); };
   const prof = O3.profile(tid);
   const vAt = (i) => O3.speedAt(prof, i / N);
   const at = (d, lat = 0) => {
     const f = (((d % 1) + 1) % 1) * N; const i = Math.floor(f) % N, j = (i + 1) % N, u = f - Math.floor(f);
     const x = P[i][0] + (P[j][0] - P[i][0]) * u, z = P[i][1] + (P[j][1] - P[i][1]) * u;
     const tx = tang[i][0] + (tang[j][0] - tang[i][0]) * u, tz = tang[i][1] + (tang[j][1] - tang[i][1]) * u; const tl = Math.hypot(tx, tz) || 1;
-    return { x: x - (tz / tl) * lat, z: z + (tx / tl) * lat, tx: tx / tl, tz: tz / tl };
+    const la = offs(i, lat);
+    return { x: x - (tz / tl) * la, z: z + (tx / tl) * la, tx: tx / tl, tz: tz / tl };
   };
   // grade espacial para checar se uma construção invade outro trecho da pista
   const cell = 16; const grid = new Map();
@@ -214,7 +244,7 @@ O3.build = function (tid) {
     const n0 = Math.floor(from * N), n1 = Math.ceil(to * N); const steps = n1 - n0;
     for (let s = 0; s <= steps; s++) {
       const j = ((n0 + s) % N + N) % N; const [x, z] = P[j]; const [tx, tz] = tang[j]; const nx = -tz, nz = tx;
-      const io = typeof inner === 'function' ? inner(j) : inner, oo = typeof outer === 'function' ? outer(j) : outer;
+      const io = offs(j, typeof inner === 'function' ? inner(j) : inner), oo = offs(j, typeof outer === 'function' ? outer(j) : outer);
       pos.push(x + nx * io, y0, z + nz * io, x + nx * oo, y1, z + nz * oo);
       const v = (n0 + s) * L / N / vScale; uv.push(0, v, 1, v);
       if (s < steps) { const b = s * 2; idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
@@ -223,7 +253,7 @@ O3.build = function (tid) {
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
     const m = new T.Mesh(g, mat); m.receiveShadow = opts.shadow !== false; scene.add(m); return m;
   };
-  const W2 = 7.5;
+  const W2 = street ? 6.2 : 7.5; // circuitos de rua são mais estreitos
   const lam = (o) => new T.MeshLambertMaterial(o);
   // asfalto, linhas, zebras
   ribbon(-W2, W2, 0.02, 0.02, lam({ map: tex.asphalt, side: T.DoubleSide }), 14);
@@ -488,13 +518,13 @@ O3.frame = function (dists, focusId) {
     }
   }
   const onTrack = live.filter((o) => !o.pit).sort((a, b) => b.d - a.d);
-  const lanes = [0, -1, 1]; const lastInLane = {}; let prevD = null, li = 0;
+  // carros colados (menos de ~6 m) vão para o lado, como numa disputa; ninguém é empurrado para trás
+  let prevD = null, prevLane = 0;
   for (const o of onTrack) {
-    if (prevD !== null && (prevD - o.d) * L < 7) li = (li + 1) % 3; else li = 0;
-    const lane = lanes[li];
-    if (lastInLane[lane] !== undefined) o.d = Math.min(o.d, lastInLane[lane] - 7 / L);
-    lastInLane[lane] = o.d; prevD = o.d;
-    O3.lat[o.c.id] = (O3.lat[o.c.id] || 0) + (lane * 2.7 - (O3.lat[o.c.id] || 0)) * ease(2.5);
+    let lane = 0;
+    if (prevD !== null && (prevD - o.d) * L < 6.5) lane = prevLane === 0 ? (o.c.id.charCodeAt(o.c.id.length - 1) % 2 ? 1 : -1) : -prevLane;
+    prevD = o.d; prevLane = lane;
+    O3.lat[o.c.id] = (O3.lat[o.c.id] || 0) + (lane * 2.4 - (O3.lat[o.c.id] || 0)) * ease(1.8);
   }
   for (const o of live) if (o.pit) O3.lat[o.c.id] = o.pitLat;
   // carros
