@@ -70,6 +70,13 @@ W.start = function () {
 };
 
 W.track = () => S.calendar[S.wk.trackIdx];
+// sentido de corrida a partir do traçado (coordenadas de tela, y para baixo)
+W.ccw = function (tid) {
+  const nums = DATA.CIRCUITS[tid].d.match(/-?[\d.]+/g).map(Number);
+  const pts = []; for (let i = 0; i + 1 < nums.length; i += 2) pts.push([nums[i], nums[i + 1]]);
+  let a = 0; for (let i = 0; i < pts.length; i++) { const [x1, y1] = pts[i], [x2, y2] = pts[(i + 1) % pts.length]; a += x1 * y2 - x2 * y1; }
+  return a < 0;
+};
 
 W.genWeather = function (tr) {
   const fc = [];
@@ -483,7 +490,7 @@ W.raceLap = function () {
   // aplicar
   const leaderNew = alive.length ? alive[0].newTotal : 0;
   alive.forEach((c, i) => {
-    c.last = c.newTotal - c.total; c.total = c.newTotal; c.laps = lap;
+    c.prevTotal = c.total; c.last = c.newTotal - c.total; c.total = c.newTotal; c.laps = lap;
     if (!c.pitLap && !scType && lap > 1 && c.last < c.best) c.best = c.last;
     if (!c.pitLap && !scType && lap > 1 && !c.dirty) c.clean.push(c.last);
     c.history.push(i + 1);
@@ -501,7 +508,7 @@ W.raceLap = function () {
   }
   // abandonos e safety car
   for (const x of newDnf) {
-    x.c.laps = lap - 1;
+    x.c.laps = lap - 1; x.c.stopFrac = U.r(0.05, 0.95);
     W.log(`<b>Abandono:</b> ${W.carName(x.c)} — ${x.c.dnf}`, x.c.me ? 'me bad' : 'bad');
     if (!R.sc) {
       const p = x.kind === 'crash' ? 0.7 : 0.35;

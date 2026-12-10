@@ -163,6 +163,22 @@ label.slider { margin: 12px 0; color: var(--txt); font-size: 13px; }
 .tinfo { margin: 14px 0; padding: 12px; background: var(--panel); border-radius: 8px; font-size: 13px; color: #b8c1cb; }
 .pick .row input { width: 220px; }
 
+/* mapa do circuito */
+.tmap { width: 100%; height: 100%; display: block; overflow: visible; }
+.tmap .trk-edge { fill: none; stroke: #232a33; stroke-width: 34; stroke-linejoin: round; }
+.tmap .trk { fill: none; stroke: #c9d1da; stroke-width: 11; stroke-linejoin: round; }
+.tmap .sf rect { fill: #fff; } .tmap .sf rect.ck { fill: #111; }
+.tmap .dir { fill: var(--acc); }
+.tmap .car circle { stroke: #0a0c0f; stroke-width: 4; }
+.tmap .car.mine circle { stroke: var(--acc); stroke-width: 6; }
+.tmap .car.out { opacity: .3; }
+.tmap .car text { font: 700 26px var(--mono); fill: #fff; text-anchor: middle; paint-order: stroke; stroke: #0a0c0f; stroke-width: 6px; }
+.mapsm { height: 170px; margin: 8px 0 10px; }
+.mapcard { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; }
+.mapcard .tmap { height: 330px; }
+.mapfoot { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--mut); margin-top: 6px; flex-wrap: wrap; }
+@media (max-width: 760px) { .mapcard .tmap { height: 260px; } }
+
 /* fim de semana */
 .wkhead { display: flex; justify-content: space-between; align-items: flex-end; gap: 20px; margin-bottom: 14px; flex-wrap: wrap; }
 .wkhead h2 { font-size: 26px; margin: 2px 0 2px; }

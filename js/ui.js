@@ -32,6 +32,7 @@ UI.render = function () {
   if (S.gameOver) { app.innerHTML = UI.gameOver(); return; }
   app.innerHTML = UI.top() + (S.wk ? `<main class="main wk">${UI.weekend()}</main>` : `<div class="body"><nav class="nav">${UI.nav()}</nav><main class="main">${UI.page()}</main></div>`) + UI.modalHtml() + (UI.toast ? `<div class="toast ${UI.toast.cls}">${UI.toast.txt}</div>` : '');
   const main = document.querySelector('.main'); if (main && !UI.resetScroll) main.scrollTop = scroll; UI.resetScroll = false;
+  UI.decorateMaps(); if (window.W_UI && W_UI.drawCars) W_UI.drawCars();
 };
 
 UI.title = function () {
@@ -135,12 +136,38 @@ UI.home = function () {
   const atr = G.atrWeekly();
   return `<div class="grid g3">
     ${h.card('Prioridades', warns.length ? `<ul class="warns">${warns.map(([c, t, tab]) => `<li class="${c}" data-act="tab" data-tab="${tab}">${t}</li>`).join('')}</ul>` : '<p class="muted">Nada urgente. Bom momento para planejar o próximo pacote.</p>', 'span2')}
-    ${h.card('Próxima etapa', r ? `<div class="big">${r.name}</div><p class="muted">${r.circuit} · ${r.laps} voltas · ${r.comps}</p>${UI.trackProfile(r)}` : '<p>Temporada encerrada.</p>')}
+    ${h.card('Próxima etapa', r ? `<div class="big">${r.name}</div><p class="muted">${r.circuit} · ${r.laps} voltas · ${r.km} km · ${r.comps}</p><div class="mapsm">${UI.trackSvg(r.id)}</div>${UI.trackProfile(r)}` : '<p>Temporada encerrada.</p>')}
     ${h.card('Sua equipe', `<div class="stats">${h.stat('Meta da diretoria', U.ord(me.expect))}${h.stat('ATR', U.pct(me.atr), `${atr.wt.toFixed(1)} corridas de túnel/sem`)}${h.stat('Correlação estimada', S.my.corrEst.toFixed(2), 'fator túnel→pista')}${h.stat('Projetos', S.my.projects.length, `máx. ${G.maxConcurrent()} simultâneos`)}</div>
       <div class="drs">${drs.map((d) => `<div><b>${U.esc(d.name)}</b> <small>${d.stats.points} pts · moral ${Math.round(d.morale)}</small></div>`).join('')}</div>`)}
     ${h.card('Construtores', `<table class="tbl">${st.map((t, i) => `<tr class="${t.id === me.id ? 'me' : ''}"><td>${i + 1}</td><td>${h.team(t)}</td><td class="r">${t.points}</td></tr>`).join('')}</table>`)}
     ${h.card('Mensagens recentes', `<ul class="msgs">${S.inbox.slice(0, 6).map((m) => `<li class="${m.type} ${m.read ? '' : 'unread'}" data-act="openMsg" data-id="${m.id}"><small>S${m.week}</small> ${m.title}</li>`).join('')}</ul>`)}
   </div>`;
+};
+
+// Mapa do circuito (traçado real). cars: true adiciona os carros animados.
+UI.trackSvg = function (tid, opts = {}) {
+  const c = DATA.CIRCUITS[tid]; if (!c) return '';
+  const pad = 70;
+  return `<svg class="tmap ${opts.cls || ''}" ${opts.id ? `id="${opts.id}"` : ''} viewBox="${-pad} ${-pad} ${c.w + pad * 2} ${c.h + pad * 2}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Traçado do circuito">
+    <path class="trk-edge" d="${c.d}"/><path class="trk" d="${c.d}"/>
+    <g class="sf"><rect x="-6" y="-30" width="12" height="60"/><rect x="-6" y="-30" width="6" height="12" class="ck"/><rect x="0" y="-18" width="6" height="12" class="ck"/><rect x="-6" y="-6" width="6" height="12" class="ck"/><rect x="0" y="6" width="6" height="12" class="ck"/><rect x="-6" y="18" width="6" height="12" class="ck"/></g>
+    <path class="dir" d="M-16 -14 L18 0 L-16 14 Z"/>
+    ${opts.cars ? '<g class="cars"></g>' : ''}
+  </svg>`;
+};
+
+// Posiciona a linha de chegada e a seta de sentido em todos os mapas da tela
+UI.decorateMaps = function () {
+  for (const svg of document.querySelectorAll('svg.tmap')) {
+    const p = svg.querySelector('path.trk'); if (!p || svg.dataset.dec) continue;
+    const len = p.getTotalLength(); svg._len = len; svg._path = p;
+    const a = p.getPointAtLength(0), b = p.getPointAtLength(6);
+    const ang = Math.atan2(b.y - a.y, b.x - a.x) * 180 / Math.PI;
+    svg.querySelector('.sf').setAttribute('transform', `translate(${a.x} ${a.y}) rotate(${ang})`);
+    const c = p.getPointAtLength(len * 0.035), d2 = p.getPointAtLength(len * 0.035 + 6);
+    svg.querySelector('.dir').setAttribute('transform', `translate(${c.x} ${c.y}) rotate(${Math.atan2(d2.y - c.y, d2.x - c.x) * 180 / Math.PI})`);
+    svg.dataset.dec = '1';
+  }
 };
 
 UI.trackProfile = function (tr) {

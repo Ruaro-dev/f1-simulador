@@ -146,6 +146,7 @@ G.spec = (type, id) => S.my.parts[type].find((p) => p.id === id);
 G.nextRace = () => S.calendar[S.raceIdx] || null;
 G.isRaceWeek = () => { const r = G.nextRace(); return r && r.week === S.week; };
 G.msg = (title, body, type = 'info') => { S.inbox.unshift({ id: U.uid('m'), season: S.season, week: S.week, title, body, type, read: false }); if (S.inbox.length > 120) S.inbox.length = 120; };
+G.code = (d) => d.name.split(' ').slice(-1)[0].normalize('NFD').replace(/[\u0300-\u036f]/g, '').slice(0, 3).toUpperCase();
 G.overall = (d) => d.pace * 0.4 + d.craft * 0.18 + d.tyre * 0.14 + d.cons * 0.16 + d.wet * 0.06 + d.fb * 0.06;
 G.standings = () => S.teams.slice().sort((a, b) => b.points - a.points || a.prevPos - b.prevPos);
 G.teamPos = (id) => G.standings().findIndex((t) => t.id === id) + 1;

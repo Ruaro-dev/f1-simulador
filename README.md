@@ -36,6 +36,7 @@ A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **
 - **Estratégia:** o estrategista estima a vida de cada composto (mais precisa se você mediu nos treinos) e sugere planos. Você pode editar paradas e compostos.
 - **Corrida volta a volta:** desgaste com cliff, combustível, ar sujo, ultrapassagens que dependem da pista e do piloto, safety car e VSC (parada mais barata), chuva com transição para intermediários, quebras e batidas. Ao vivo, você controla o ritmo (poupar/normal/atacar), chama para o box, ajusta o plano e dá ordem de equipe.
 - Regra de dois compostos em corrida seca, sob pena de desclassificação.
+- **Mapa ao vivo com o traçado real de cada circuito:** coordenadas geográficas reais, com o norte para cima, partindo da linha de chegada e no sentido real da corrida. A posição de cada carro no mapa vem do tempo acumulado dele, então os gaps aparecem como distância na pista, o pelotão se junta atrás do safety car e quem para nos boxes fica para trás.
 
 ### Pessoas e temporadas
 - Pilotos com 6 atributos, idade, potencial e moral. A moral cai com ordens de equipe e peças desiguais. Contratos têm salário, duração e status. Pilotos de ponta não aceitam equipe sem perspectiva.
@@ -49,6 +50,7 @@ index.html          página do jogo
 css/style.css       visual
 js/util.js          utilidades
 js/data.js          dados: regras, pistas, equipes, pilotos, peças, patrocinadores
+js/circuits.js      traçados reais dos 24 circuitos (SVG)
 js/game.js          estado, desempenho do carro, P&D, finanças, mercado, temporadas
 js/weekend.js       treinos, classificação, estratégia e simulação da corrida
 js/ui.js            telas da sede
@@ -57,3 +59,7 @@ js/main.js          inicialização
 ```
 
 Para mudar o equilíbrio, os números principais ficam em `js/data.js` (`DATA.RULES`, `DATA.AMBITION`, `DATA.TRACKS`, `DATA.TEAMS`).
+
+## Créditos
+
+Traçados dos circuitos: [f1-circuits](https://github.com/bacinger/f1-circuits), de Tomislav Bacinger, sob licença MIT (ver `LICENSE-circuits.md`). Os dados foram convertidos para SVG. A ordem dos pontos de Singapura foi invertida para seguir o sentido anti-horário real. O ponto de partida e o sentido de todos os 24 traçados foram conferidos pela direção da curva 1 de cada circuito.

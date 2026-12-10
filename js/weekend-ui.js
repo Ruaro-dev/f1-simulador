@@ -48,7 +48,7 @@ W_UI.prep = function () {
   }).join('');
   const car = G.myCar(0, true);
   const hot = G.coolNeed(tr) > G.myCar(0, false).cooling;
-  return `${W_UI.forecast()}<div class="grid g3">${cols}${h.card('A pista', UI.trackProfile(tr) + `${hot ? '<p class="warn small">Pista quente para o seu pacote de arrefecimento: espere perda de potência e mais risco de quebra.</p>' : ''}${tr.bumpy > 0.6 ? '<p class="warn small">Pista ondulada: carros com janela operacional estreita sofrem.</p>' : ''}<p class="muted small">Peças trocadas aqui valem para o fim de semana inteiro (parque fechado após a classificação).</p>`)}</div>
+  return `${W_UI.forecast()}<div class="grid g3">${cols}${h.card('A pista', `<div class="mapsm">${UI.trackSvg(tr.id)}</div>` + UI.trackProfile(tr) + `${hot ? '<p class="warn small">Pista quente para o seu pacote de arrefecimento: espere perda de potência e mais risco de quebra.</p>' : ''}${tr.bumpy > 0.6 ? '<p class="warn small">Pista ondulada: carros com janela operacional estreita sofrem.</p>' : ''}<p class="muted small">Peças trocadas aqui valem para o fim de semana inteiro (parque fechado após a classificação).</p>`)}</div>
     <div class="row end">${h.btn('toFP', 'Ir para o TL1 ›', 'primary')}</div>`;
 };
 
@@ -165,18 +165,65 @@ W_UI.chg.planLap = (val, el) => { const p = S.wk.plans[+el.dataset.seat]; p.plan
 W_UI.chg.planComp = (val, el) => { S.wk.plans[+el.dataset.seat].plan[+el.dataset.j].c = val; G.save(); };
 W_UI.rmStop = (ds) => { S.wk.plans[+ds.seat].plan.splice(+ds.j, 1); G.save(); };
 W_UI.addStop = (ds) => { const p = S.wk.plans[+ds.seat]; const last = p.plan.length ? p.plan[p.plan.length - 1].lap : 0; p.plan.push({ lap: Math.min(W.track().laps - 3, last + 15), c: 'M' }); G.save(); };
-W_UI.startRace = () => { W.startRace(S.wk.plans); UI.speed = 1; W_UI.loop(); };
+W_UI.startRace = () => { W.startRace(S.wk.plans); W_UI.anim = null; UI.speed = 1; W_UI.loop(); };
 
 // ---------- Corrida ----------
 W_UI.loop = function () {
   clearInterval(UI.timer); UI.timer = null;
   if (!S.wk || !S.wk.race || S.wk.race.finished || !UI.speed) return;
-  if (UI.speed === 3) { while (!S.wk.race.finished) W.raceLap(); UI.render(); return; }
+  if (UI.speed === 3) { while (!S.wk.race.finished) W.raceLap(); W_UI.anim = null; UI.render(); return; }
+  const dur = UI.speed === 1 ? 1100 : 280;
   UI.timer = setInterval(() => {
     if (!S.wk || !S.wk.race || S.wk.race.finished) { clearInterval(UI.timer); UI.timer = null; return; }
-    W.raceLap(); UI.render();
-  }, UI.speed === 1 ? 1100 : 280);
+    W_UI.lapAnimated(dur);
+  }, dur);
 };
+
+// ---------- Mapa ao vivo ----------
+// Relógio de corrida: entre duas voltas o mapa interpola o tempo do líder; cada carro é posicionado pelo
+// próprio tempo acumulado, então a distância na pista reflete o gap real.
+W_UI.anim = null;
+W_UI.leaderTotal = () => { const R = S.wk.race; const c = R.cars.find((x) => x.id === R.order[0]); return c ? c.total : 0; };
+W_UI.lapAnimated = function (dur) {
+  const T0 = W_UI.anim ? W_UI.anim.T1 : W_UI.leaderTotal();
+  W.raceLap();
+  W_UI.anim = { T0, T1: W_UI.leaderTotal(), start: performance.now(), dur: dur * 0.97 };
+  UI.render();
+};
+W_UI.raceTime = function () {
+  const a = W_UI.anim; if (!a) return S.wk.race ? W_UI.leaderTotal() : 0;
+  const k = Math.min(1, (performance.now() - a.start) / a.dur);
+  return a.T0 + (a.T1 - a.T0) * k;
+};
+W_UI.carFrac = function (c, T, R) {
+  if (c.dnf) return c.stopFrac || 0;
+  if (R.lap === 0) return 1 - (c.grid - 1) * 0.0017 - 0.002;
+  const L = c.last || W.track().base;
+  const f = 1 + (T - c.total) / L;
+  return ((f % 1) + 1) % 1;
+};
+W_UI.drawCars = function () {
+  const svg = document.getElementById('racemap');
+  if (!svg || !S || !S.wk || !S.wk.race || !svg._path) return;
+  const R = S.wk.race; const g = svg.querySelector('.cars');
+  if (!g.childElementCount) {
+    const order = R.order.slice().reverse();
+    g.innerHTML = order.map((id) => {
+      const c = R.cars.find((x) => x.id === id); const d = G.driver(id); const t = G.team(c.team);
+      const pos = R.order.indexOf(id) + 1;
+      const lbl = c.me || pos === 1;
+      return `<g class="car ${c.me ? 'mine' : ''} ${c.dnf ? 'out' : ''}" data-id="${id}"><title>${U.esc(d.name)} · ${c.dnf ? c.dnf : 'P' + pos}</title><circle r="${c.me ? 17 : 13}" fill="${t.color}"/>${lbl ? `<text y="-24">${pos === 1 && !c.me ? 'P1 ' : ''}${G.code(d)}</text>` : ''}</g>`;
+    }).join('');
+  }
+  const T = W_UI.raceTime(); const len = svg._len; const p = svg._path;
+  for (const el of g.children) {
+    const c = R.cars.find((x) => x.id === el.dataset.id);
+    const pt = p.getPointAtLength(W_UI.carFrac(c, T, R) * len);
+    el.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`);
+  }
+};
+W_UI.frame = function () { try { W_UI.drawCars(); } catch (e) { /* mapa fora da tela */ } requestAnimationFrame(W_UI.frame); };
+requestAnimationFrame(W_UI.frame);
 
 W_UI.race = function () {
   const R = S.wk.race; const tr = W.track();
@@ -211,11 +258,11 @@ W_UI.race = function () {
     <div class="rhead"><div class="lapc">Volta <b>${R.lap}</b>/${tr.laps}</div>${sc}<div class="wx">${W.weatherLine(R.lap + 1)} ${wet ? `<small>(${Math.round(wet * 100)}%)</small>` : ''}</div>
       <div class="seg speed">${[[0, '❚❚'], [1, '▶'], [2, '▶▶'], [3, 'Fim ⏭']].map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}${UI.speed === 0 ? h.btn('step', '+1 volta', 'ghost sm') : ''}</div></div>
     <div class="rgrid"><div class="tower"><table class="tbl"><tr><th>P</th><th></th><th>Piloto</th><th class="r">Líder</th><th class="r">Int.</th><th>Pneu</th><th>Par.</th><th class="r">Última</th></tr>${rows}</table></div>
-    <div class="side">${ctrl}${R.advice.length ? `<div class="advice"><h4>Estrategista</h4>${R.advice.map((a) => `<p>${a}</p>`).join('')}</div>` : ''}<div class="log"><h4>Direção de prova</h4>${R.log.slice(0, 40).map((l) => `<p class="${l.cls}"><small>V${l.lap}</small> ${l.txt}</p>`).join('')}</div></div></div></div>`;
+    <div class="side"><div class="mapcard">${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' })}<div class="mapfoot"><span>${tr.circuit} · ${tr.km} km · ${tr.id === 'jpn' ? 'traçado em oito' : 'sentido ' + (W.ccw(tr.id) ? 'anti-horário' : 'horário')}</span><span class="muted">traçado: f1-circuits (MIT)</span></div></div>${ctrl}${R.advice.length ? `<div class="advice"><h4>Estrategista</h4>${R.advice.map((a) => `<p>${a}</p>`).join('')}</div>` : ''}<div class="log"><h4>Direção de prova</h4>${R.log.slice(0, 40).map((l) => `<p class="${l.cls}"><small>V${l.lap}</small> ${l.txt}</p>`).join('')}</div></div></div></div>`;
 };
 
 W_UI.speed = (ds) => { UI.speed = +ds.v; W_UI.loop(); };
-W_UI.step = () => { W.raceLap(); };
+W_UI.step = () => { W_UI.lapAnimated(700); return false; };
 W_UI.mode = (ds) => { S.wk.race.cars.find((c) => c.id === ds.id).mode = ds.v; };
 W_UI.box = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.box = ds.v || null; };
 W_UI.chg.auto = (val, el) => { S.wk.race.cars.find((c) => c.id === el.dataset.id).auto = el.checked; };
