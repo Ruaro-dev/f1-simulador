@@ -187,12 +187,25 @@ label.slider { margin: 12px 0; color: var(--txt); font-size: 13px; }
 .mapcard .tmap { height: 330px; }
 .mapcard.big .tmap { height: clamp(360px, 58vh, 620px); }
 .mapwrap { position: relative; overflow: hidden; border-radius: 8px; }
+.mapwrap.is3d { height: clamp(360px, 58vh, 620px); background: #000; }
+.o3 { position: absolute; inset: 0; }
+.o3 canvas { display: block; }
+.o3msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--mut); }
+.mapcard.big .tmap.mini { position: absolute; top: 10px; right: 10px; width: 220px; height: 170px; background: rgba(10, 12, 15, .72); border-radius: 8px; padding: 4px; z-index: 2; }
+.tmap.mini .car circle { r: 22px; } .tmap.mini .car.mine circle { r: 30px; } .tmap.mini .car text { display: none !important; } .tmap.mini .dir { display: none; }
+.hud { position: absolute; left: 10px; right: 10px; bottom: 10px; display: flex; justify-content: space-between; align-items: flex-end; gap: 10px; pointer-events: none; z-index: 2; }
+.hud > div { background: rgba(8, 10, 13, .8); border-radius: 8px; padding: 8px 12px; }
+.hud-l { display: flex; align-items: center; gap: 10px; } .hud-l b { font: 800 22px var(--mono); border-left: 4px solid; padding-left: 8px; } .hud-l span { font-weight: 650; } .hud-l small { color: var(--mut); }
+.hud-c { text-align: center; } .hud-c b { display: block; font: 800 34px/1 var(--mono); color: var(--acc); } .hud-c small { color: var(--mut); font-size: 11px; }
+.hud-r { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; font-family: var(--mono); font-size: 12px; } .hud-r small { color: #c9d1da; }
+.maptop .seg.cam + .seg.cam { margin-left: auto; }
 .maptop { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
 .seg.cam { margin: 0; } .seg.cam button { padding: 4px 10px; font-size: 12px; }
 .lights { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: none; gap: 8px; background: #050607; padding: 8px 12px; border-radius: 8px; border: 1px solid var(--line2); }
 .lights span { width: 22px; height: 22px; border-radius: 50%; background: #2a0d0d; box-shadow: inset 0 0 0 2px #3a1515; }
 .lights span.on { background: #ff2a1a; box-shadow: 0 0 14px #ff2a1a; }
-.tick { position: absolute; left: 8px; bottom: 6px; max-width: 70%; pointer-events: none; }
+.mapwrap.is3d .tick { top: 10px; bottom: auto; left: 10px; right: auto; max-width: 45%; }
+.tick { position: absolute; left: 8px; bottom: 6px; z-index: 2; max-width: 70%; pointer-events: none; }
 .tick p { margin: 3px 0; font-size: 12px; background: rgba(10, 12, 15, .82); border-left: 3px solid var(--acc); padding: 3px 8px; border-radius: 3px; color: #dfe5ec; }
 .tick p.bad { border-color: var(--bad); } .tick p.warn { border-color: #ffd400; }
 .lapprog { height: 3px; background: var(--line); border-radius: 2px; overflow: hidden; margin-top: 6px; }

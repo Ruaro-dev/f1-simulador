@@ -223,12 +223,17 @@ W_UI.drawCars = function (now) {
   const T = W_UI.clock ? W_UI.clock.T : W_UI.leaderTotal();
   const len = svg._len; const p = svg._path;
   const leaderId = (W_UI.snap && W_UI.snap.leader) || R.order[0];
+  const prof = O3.profile(W.track().id);
+  const is3d = O3.mode !== '2d';
+  const focus = W_UI.cam || (R.cars.find((x) => x.me && !x.dnf) || R.cars.find((x) => x.me)).id;
+  const dists = {};
   let camPt = null;
   for (const el of g.children) {
     const c = R.cars.find((x) => x.id === el.dataset.id);
-    const pt = p.getPointAtLength(W_UI.carFrac(c, T, R) * len);
+    const dd = O3.toDist(prof, W_UI.carFrac(c, T, R)); dists[c.id] = dd;
+    const pt = p.getPointAtLength(dd * len);
     el.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`);
-    const follow = W_UI.cam === c.id;
+    const follow = (is3d ? focus : W_UI.cam) === c.id;
     el.classList.toggle('out', !!c.dnf && (R.lap - c.laps > 1 || W_UI.carFrac(c, T, R) >= c.stopFrac - 1e-6));
     el.classList.toggle('lbl', c.me || c.id === leaderId || follow);
     el.classList.toggle('pit', !!c.pitLap && R.lap > 0);
@@ -238,11 +243,12 @@ W_UI.drawCars = function (now) {
   // câmera: circuito inteiro ou seguindo um carro, com transição suave
   const base = svg.dataset.vb.split(' ').map(Number);
   let target = base;
-  if (camPt) { const span = Math.max(base[2], base[3]) * 0.4; target = [camPt.x - span / 2, camPt.y - span / 2, span, span]; }
+  if (camPt && !is3d) { const span = Math.max(base[2], base[3]) * 0.4; target = [camPt.x - span / 2, camPt.y - span / 2, span, span]; }
   if (!W_UI.vb || W_UI.vb.length !== 4) W_UI.vb = base.slice();
   W_UI.vb = W_UI.vb.map((v, i) => v + (target[i] - v) * 0.12);
   svg.setAttribute('viewBox', W_UI.vb.map((v) => v.toFixed(1)).join(' '));
-  svg.classList.toggle('zoom', !!camPt);
+  svg.classList.toggle('zoom', !!camPt && !is3d);
+  if (is3d) O3.frame(dists, focus);
   // luzes de largada
   const lights = document.getElementById('lights');
   if (lights) {
@@ -317,13 +323,14 @@ W_UI.race = function () {
   if (!W_UI.snap) W_UI.snap = W_UI.parts();
   const sn = W_UI.snap;
   const mine = R.cars.filter((c) => c.me);
+  const view = `<div class="seg cam">${[['2d', 'Mapa 2D'], ['onboard', 'Onboard 3D'], ['chase', 'Perseguição 3D']].map(([k, n]) => `<button class="${O3.mode === k ? 'on' : ''}" data-act="view3d" data-v="${k}">${n}</button>`).join('')}</div>`;
   const camBtns = `<div class="seg cam"><button class="${!W_UI.cam ? 'on' : ''}" data-act="follow" data-id="">Circuito</button><button class="${W_UI.cam === R.order[0] ? 'on' : ''}" data-act="follow" data-id="${R.order[0]}">Líder</button>${mine.map((c) => `<button class="${W_UI.cam === c.id ? 'on' : ''}" data-act="follow" data-id="${c.id}">${G.code(G.driver(c.id))}</button>`).join('')}</div>`;
   return `<div class="race">
     <div class="rhead"><div id="r-head" class="rh">${sn.head}</div>
       <div class="seg speed" title="Velocidade da transmissão em relação ao tempo real">${W_UI.SPEEDS.map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}<button data-act="toEnd">Fim ⏭</button></div></div>
     <div class="rgrid2">
-      <div class="mapcard big"><div class="maptop">${camBtns}<span class="muted small">Clique num piloto da torre para segui-lo</span></div>
-        <div class="mapwrap">${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' })}
+      <div class="mapcard big"><div class="maptop">${view}${camBtns}</div>
+        <div class="mapwrap ${O3.mode !== '2d' ? 'is3d' : ''}">${O3.mode !== '2d' ? `<div id="o3wrap" class="o3">${O3.loading ? '<p class="o3msg">Carregando 3D…</p>' : ''}</div><div id="o3hud" class="hud"></div>` : ''}${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' + (O3.mode !== '2d' ? ' mini' : '') })}
           <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
           <div class="tick" id="r-tick">${sn.tick}</div></div>
         <div class="lapprog"><span id="lapbar"></span></div>
@@ -335,6 +342,7 @@ W_UI.race = function () {
 };
 
 W_UI.speed = (ds) => { UI.speed = +ds.v; };
+W_UI.view3d = (ds) => { O3.setMode(ds.v); W_UI.vb = null; };
 W_UI.toEnd = () => { const R = S.wk.race; while (!R.finished) W.raceLap(); W_UI.postReady = true; };
 W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; W_UI.snap = W_UI.parts(); };
 W_UI.mode = (ds) => { S.wk.race.cars.find((c) => c.id === ds.id).mode = ds.v; };
