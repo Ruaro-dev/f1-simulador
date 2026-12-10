@@ -1,1 +1,53 @@
-# f1-simulador
+# Paddock Manager — simulador de gestão de equipe de F1
+
+Jogo de navegador em que você é o chefe de uma equipe de Fórmula 1, no estilo dos jogos de técnico de futebol. Não tem barra de "+1 em aerodinâmica": o desenvolvimento, as finanças e as corridas seguem a lógica das regras reais da F1 a partir de 2026.
+
+**Como jogar:** abra o `index.html` no navegador (funciona direto do arquivo, sem servidor nem instalação). O progresso fica salvo no navegador, e dá para exportar ou importar o save pelo menu ☰.
+
+Equipes, pilotos, profissionais e fornecedores de motor são fictícios. Os 24 circuitos são reais, cada um com seu perfil.
+
+## O que faz o jogo diferente
+
+### Desenvolvimento com incerteza real
+- **Projetos de P&D** são definidos por componente (asa dianteira, assoalho, carenagem, asa traseira, suspensão), direção técnica e ambição. Cada combinação mexe em áreas diferentes do carro: carga em curvas lentas, carga em curvas rápidas, eficiência aerodinâmica, aderência mecânica, desgaste de pneus, janela operacional, peso e arrefecimento.
+- **ATR (restrição de testes aerodinâmicos):** o tempo de túnel de vento e de CFD é racionado conforme a classificação. O líder tem 70% da cota e o último tem 120%. A cota é recalculada no meio do ano e não acumula: túnel parado é cota perdida.
+- **Correlação túnel → pista:** cada peça sai do túnel com um ganho *estimado* e uma faixa de incerteza. O ganho real pode ser menor, maior ou até negativo. Ele só é *medido* se você gastar um treino livre em "Correlação aerodinâmica", e cada medição recalibra o fator de correlação da equipe.
+- **Evoluções encadeadas:** cada projeto parte de uma peça-base. Se essa base não funcionou, o defeito vai junto, a não ser que você volte para uma versão anterior.
+- **Retornos decrescentes:** quanto mais perto do teto conceitual do regulamento, menos rende cada projeto. A cada 5 anos um regulamento novo zera boa parte do conhecimento acumulado.
+- **Carro do ano seguinte:** você define quanto do túnel vai para o próximo chassi e qual filosofia ele segue. Projetos do carro atual morrem no fim do ano.
+
+### Fábrica e dinheiro
+- **Teto de gastos de $215M.** Peças, reparos de batidas, folha de pagamento, logística e operação do túnel entram no teto. Salários de pilotos e as 3 maiores remunerações ficam de fora, como no regulamento. Estourar o teto gera multa, perda de túnel e até de pontos.
+- **Produção:** você escolhe quantas unidades fabricar e se paga urgência. Batidas destroem peças, e sem estoque o carro volta para a especificação anterior. Levar a peça nova só para um carro desagrada o outro piloto.
+- **Caixa ≠ teto:** equipes pequenas muitas vezes nem conseguem gastar até o teto. Patrocinadores têm metas e bônus, e a diretoria cobra resultado.
+- **Instalações** (túnel, simulador, fábrica) consomem um orçamento de capex separado e levam meses para ficar prontas.
+
+### Fim de semana de corrida
+- **Preparação:** escolha de peças por carro e gestão das unidades de potência. São 4 por temporada, e a 5ª custa 10 posições no grid. A quilometragem tira potência e aumenta o risco de quebra.
+- **Treinos livres com programas:** acerto, stints longos por composto, simulação de classificação, correlação aerodinâmica ou TL1 com novato (cota obrigatória). Cada programa gasta jogos de pneus da alocação do fim de semana.
+- **Acerto** com janela ideal desconhecida: a engenharia sugere um valor com margem de erro, que diminui com o trabalho nos treinos. Parque fechado depois da classificação.
+- **Classificação** em Q1/Q2/Q3. Você decide quantas tentativas fazer, gastando jogos novos de macio.
+- **Estratégia:** o estrategista estima a vida de cada composto (mais precisa se você mediu nos treinos) e sugere planos. Você pode editar paradas e compostos.
+- **Corrida volta a volta:** desgaste com cliff, combustível, ar sujo, ultrapassagens que dependem da pista e do piloto, safety car e VSC (parada mais barata), chuva com transição para intermediários, quebras e batidas. Ao vivo, você controla o ritmo (poupar/normal/atacar), chama para o box, ajusta o plano e dá ordem de equipe.
+- Regra de dois compostos em corrida seca, sob pena de desclassificação.
+
+### Pessoas e temporadas
+- Pilotos com 6 atributos, idade, potencial e moral. A moral cai com ordens de equipe e peças desiguais. Contratos têm salário, duração e status. Pilotos de ponta não aceitam equipe sem perspectiva.
+- Mercado de profissionais (diretor técnico, aerodinâmica, engenharia de pista, estratégia, mecânicos), com *gardening leave* para quem vem de equipe rival.
+- Carreira em várias temporadas: envelhecimento, novos talentos, renovação de patrocínios, metas da diretoria que se ajustam e risco de demissão.
+
+## Estrutura
+
+```
+index.html          página do jogo
+css/style.css       visual
+js/util.js          utilidades
+js/data.js          dados: regras, pistas, equipes, pilotos, peças, patrocinadores
+js/game.js          estado, desempenho do carro, P&D, finanças, mercado, temporadas
+js/weekend.js       treinos, classificação, estratégia e simulação da corrida
+js/ui.js            telas da sede
+js/weekend-ui.js    telas do fim de semana
+js/main.js          inicialização
+```
+
+Para mudar o equilíbrio, os números principais ficam em `js/data.js` (`DATA.RULES`, `DATA.AMBITION`, `DATA.TRACKS`, `DATA.TEAMS`).
