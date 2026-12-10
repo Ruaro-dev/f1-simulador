@@ -476,8 +476,8 @@ W.raceLap = function () {
     alive.forEach((c) => {
       if (prev) {
         const gap = c.total - prev.total;
-        c.newTotal = c.total + tr.base * 1.38 + c.pitAdd - Math.max(0, gap - 0.7) * 0.55;
-        c.newTotal = Math.max(c.newTotal, prev.newTotal + 0.4);
+        c.newTotal = c.total + tr.base * 1.38 + c.pitAdd - Math.max(0, gap - 0.9) * 0.55;
+        c.newTotal = Math.max(c.newTotal, prev.newTotal + 0.6);
       }
       prev = c;
     });
@@ -542,12 +542,12 @@ W.resolveOvertakes = function (arr, tr, lap) {
     let j = i; let passes = 0;
     while (j > 0 && passes < 2) {
       const car = order[j], ahead = order[j - 1];
-      if (car.newTotal >= ahead.newTotal + 0.25) break;
+      if (car.newTotal >= ahead.newTotal + 0.5) break; // ar sujo: quem está preso fica ~0,5-1 s atrás
       if (ahead.pitLap && !car.pitLap) { // passa no pit
         [order[j - 1], order[j]] = [car, ahead]; if (ahead.newTotal < car.newTotal + 0.1) ahead.newTotal = car.newTotal + 0.1; j--; continue;
       }
       if (car.pitLap) { car.newTotal = Math.max(car.newTotal, ahead.newTotal + 0.2); break; }
-      const adv = ahead.newTotal - car.newTotal;
+      const adv = ahead.newTotal - car.newTotal + 0.25;
       const dc = G.driver(car.id), da = G.driver(ahead.id);
       const gapPrev = car.total - ahead.total;
       let p = tr.ov * (0.22 + Math.max(0, adv) * 0.9) + (dc.craft - da.craft) * 0.006 + (gapPrev < 1 ? 0.1 : 0);
@@ -566,13 +566,13 @@ W.resolveOvertakes = function (arr, tr, lap) {
         }
         j--; passes++;
       } else {
-        car.newTotal = ahead.newTotal + U.r(0.25, 0.55);
+        car.newTotal = ahead.newTotal + U.r(0.5, 1.05);
         break;
       }
     }
   }
   const alive = order.filter((c) => !c.dnf);
-  for (let i = 1; i < alive.length; i++) if (alive[i].newTotal < alive[i - 1].newTotal) alive[i].newTotal = alive[i - 1].newTotal + 0.2;
+  for (let i = 1; i < alive.length; i++) if (alive[i].newTotal < alive[i - 1].newTotal) alive[i].newTotal = alive[i - 1].newTotal + 0.35;
   return alive;
 };
 

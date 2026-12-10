@@ -37,7 +37,16 @@ A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **
 - **Corrida volta a volta:** desgaste com cliff, combustível, ar sujo, ultrapassagens que dependem da pista e do piloto, safety car e VSC (parada mais barata), chuva com transição para intermediários, quebras e batidas. Ao vivo, você controla o ritmo (poupar/normal/atacar), chama para o box, ajusta o plano e dá ordem de equipe.
 - Regra de dois compostos em corrida seca, sob pena de desclassificação.
 - **Transmissão da corrida** em escala de tempo real (×5, ×15, ×40, ×120), com luzes de largada, pausa que congela os carros, câmera que segue qualquer piloto (botões ou clique na torre) e destaque de quem está nos boxes. A torre e o log se atualizam quando o líder completa a volta no mapa.
-- **Vista 3D (onboard e perseguição):** pista montada a partir do traçado real em escala de metros, com zebras nas curvas, muros, linha e pórtico de largada e céu noturno nas corridas noturnas. A câmera onboard fica na posição da T-cam do carro seguido, e o HUD mostra posição, velocidade e gaps. A velocidade vem de um perfil calculado pela curvatura de cada pista: os carros freiam nas curvas e aceleram nas retas, no 3D e no mapa 2D. O 3D carrega o three.js (r128) do cdnjs na primeira vez que é aberto. O traçado é plano, porque os dados não têm altimetria por ponto.
+- **Vista 3D com cinco câmeras:**
+  - *Cockpit:* a visão dos olhos do piloto, com o halo na frente, volante com display (marcha, velocidade, posição, pneu), luzes de troca de marcha, luvas e os pneus dianteiros. O volante gira nas curvas.
+  - *T-cam:* a câmera em cima do carro.
+  - *Perseguição:* atrás do carro.
+  - *TV:* câmeras fixas na beira da pista, com zoom.
+  - *A pista:* montada a partir do traçado real em metros, com asfalto texturizado, zebras nas curvas, grama listrada ou escape asfaltado, muros com faixas e alambrado, pit lane com garagens e prédio dos boxes, arquibancadas com público, pórtico com as luzes de largada, placas de 300/200/100 m antes das freadas fortes, sombras e céu noturno nas corridas noturnas.
+  - *Os carros:* modelados por partes (bico, monocoque, sidepods, capa do motor, halo, asas com vários elementos, difusor, suspensão), com pintura de duas cores por equipe e rodas que giram e esterçam, com a faixa de cor do composto no flanco.
+  - *Pit stop:* o carro sai da pista, desce a pit lane, para no box e volta.
+  - *Safety car:* aparece na frente do líder.
+  - O 3D carrega o three.js (r128) do cdnjs na primeira vez que é aberto. O traçado é plano, porque os dados não têm altimetria por ponto.
 - **Mapa ao vivo com o traçado real de cada circuito:** coordenadas geográficas reais, com o norte para cima, partindo da linha de chegada e no sentido real da corrida. A posição de cada carro no mapa vem do tempo acumulado dele, então os gaps aparecem como distância na pista, o pelotão se junta atrás do safety car e quem para nos boxes fica para trás.
 
 ### Pessoas e temporadas

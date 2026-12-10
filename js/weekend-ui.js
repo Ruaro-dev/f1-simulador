@@ -199,14 +199,26 @@ W_UI.tick = function (now) {
   }
 };
 
+// Fração de TEMPO da volta em que o carro está (o perfil de velocidade converte em distância).
+// Na volta de parada, o carro anda no ritmo normal até a entrada dos boxes, fica parado o tempo
+// perdido no pit e volta à pista — em vez de espalhar os ~20 s pela volta inteira.
+W_UI.PIT_IN = 0.965;
 W_UI.carFrac = function (c, T, R) {
+  c._inPit = false;
   if (R.lap === 0 || !c.last) return 1 - (c.grid - 1) * 0.0017 - 0.002; // no grid
-  const u = (T - c.total) / c.last;
   if (c.dnf) {
-    if (R.lap - c.laps > 1) return c.stopFrac; // abandonou numa volta anterior
-    return u < 0 ? 1 + u : Math.min(u, c.stopFrac); // abandona durante esta volta
+    const u = (T - c.total) / c.last;
+    if (R.lap - c.laps > 1) return c.stopFrac;
+    return u < 0 ? 1 + u : Math.min(u, c.stopFrac);
   }
-  const f = 1 + u;
+  const prev = c.prevTotal !== undefined ? c.prevTotal : c.total - c.last;
+  if (c.pitLap && c.pitAdd > 0 && T >= prev && T <= c.total) {
+    const L0 = Math.max(10, c.last - c.pitAdd); const e = T - prev; const entry = W_UI.PIT_IN * L0;
+    if (e < entry) return e / L0;
+    if (e < entry + c.pitAdd) { c._inPit = true; c._pitK = (e - entry) / c.pitAdd; return W_UI.PIT_IN; }
+    return Math.min(0.9999, (e - c.pitAdd) / L0);
+  }
+  const f = 1 + (T - c.total) / c.last;
   return ((f % 1) + 1) % 1;
 };
 
@@ -236,7 +248,7 @@ W_UI.drawCars = function (now) {
     const follow = (is3d ? focus : W_UI.cam) === c.id;
     el.classList.toggle('out', !!c.dnf && (R.lap - c.laps > 1 || W_UI.carFrac(c, T, R) >= c.stopFrac - 1e-6));
     el.classList.toggle('lbl', c.me || c.id === leaderId || follow);
-    el.classList.toggle('pit', !!c.pitLap && R.lap > 0);
+    el.classList.toggle('pit', !!c._inPit);
     el.classList.toggle('fol', follow);
     if (follow) { camPt = pt; el.parentNode.appendChild(el); }
   }
@@ -323,7 +335,7 @@ W_UI.race = function () {
   if (!W_UI.snap) W_UI.snap = W_UI.parts();
   const sn = W_UI.snap;
   const mine = R.cars.filter((c) => c.me);
-  const view = `<div class="seg cam">${[['2d', 'Mapa 2D'], ['onboard', 'Onboard 3D'], ['chase', 'Perseguição 3D']].map(([k, n]) => `<button class="${O3.mode === k ? 'on' : ''}" data-act="view3d" data-v="${k}">${n}</button>`).join('')}</div>`;
+  const view = `<div class="seg cam">${[['2d', 'Mapa 2D'], ['onboard', 'Cockpit'], ['tcam', 'T-cam'], ['chase', 'Perseguição'], ['tv', 'TV']].map(([k, n]) => `<button class="${O3.mode === k ? 'on' : ''}" data-act="view3d" data-v="${k}">${n}</button>`).join('')}</div>`;
   const camBtns = `<div class="seg cam"><button class="${!W_UI.cam ? 'on' : ''}" data-act="follow" data-id="">Circuito</button><button class="${W_UI.cam === R.order[0] ? 'on' : ''}" data-act="follow" data-id="${R.order[0]}">Líder</button>${mine.map((c) => `<button class="${W_UI.cam === c.id ? 'on' : ''}" data-act="follow" data-id="${c.id}">${G.code(G.driver(c.id))}</button>`).join('')}</div>`;
   return `<div class="race">
     <div class="rhead"><div id="r-head" class="rh">${sn.head}</div>
