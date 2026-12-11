@@ -92,20 +92,28 @@ O3.scUpdate = function (dists, prof, R, dtSim) {
   return st;
 };
 
+O3.FX_BASE = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
+O3.FX_LIBS = ['shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js', 'shaders/FXAAShader.js', 'shaders/GammaCorrectionShader.js',
+  'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js', 'postprocessing/ShaderPass.js', 'postprocessing/UnrealBloomPass.js'];
+O3.script = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); });
 O3.load = function () {
-  if (window.THREE) return Promise.resolve();
+  if (window.THREE && O3._fxTried) return Promise.resolve();
   if (O3._loadP) return O3._loadP;
-  O3._loadP = new Promise((res, rej) => {
-    const s = document.createElement('script'); s.src = O3.LIB; s.onload = res; s.onerror = () => rej(new Error('three.js indisponível'));
-    document.head.appendChild(s);
+  O3._loadP = (window.THREE ? Promise.resolve() : O3.script(O3.LIB)).then(async () => {
+    // efeitos de imagem (brilho das luzes e antisserrilhado); sem eles o 3D funciona do mesmo jeito
+    try { for (const f of O3.FX_LIBS) await O3.script(O3.FX_BASE + f); O3.fx = !!(THREE.EffectComposer && THREE.UnrealBloomPass); } catch (e) { O3.fx = false; }
+    O3._fxTried = true;
   });
   return O3._loadP;
 };
+// qualidade gráfica: 'alta' (reflexos, brilho, sombras suaves) ou 'leve'
+O3.quality = (() => { try { return localStorage.getItem('f1sim-gfx') || 'alta'; } catch (e) { return 'alta'; } })();
+O3.setQuality = (q) => { O3.quality = q; try { localStorage.setItem('f1sim-gfx', q); } catch (e) { /* sem armazenamento */ } O3.trackId = null; };
 
 O3.setMode = function (mode) {
   O3.mode = mode;
   if (mode === '2d') return;
-  if (!window.THREE) {
+  if (!window.THREE || !O3._fxTried) {
     O3.loading = true;
     O3.load().then(() => { O3.loading = false; UI.render(); }).catch(() => { O3.loading = false; O3.failed = true; O3.mode = '2d'; UI.flash('Não foi possível carregar o 3D (sem internet?).', 'warn'); });
   }
@@ -131,13 +139,29 @@ O3.noise = (g, w, h, base, amp, n) => {
 O3.textures = function (th) {
   const T = THREE; const night = th.time === 'night';
   const tex = {};
-  tex.asphalt = O3.canvasTex(256, 256, (g, w, h) => {
-    O3.noise(g, w, h, '#3b3d42', 0.22, 9000);
-    const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0.3, 'rgba(0,0,0,0)'); gr.addColorStop(0.5, 'rgba(0,0,0,0.22)'); gr.addColorStop(0.7, 'rgba(0,0,0,0)');
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  tex.asphalt = O3.canvasTex(512, 512, (g, w, h) => {
+    O3.noise(g, w, h, '#36383d', 0.26, 42000);
+    for (let i = 0; i < 2600; i++) { const v = Math.random(); g.fillStyle = v < 0.5 ? `rgba(0,0,0,${0.12 + Math.random() * 0.2})` : `rgba(210,210,215,${0.05 + Math.random() * 0.1})`; g.fillRect(Math.random() * w, Math.random() * h, 1.5 + Math.random() * 2.5, 1.5 + Math.random() * 2.5); }
+    // remendos e emendas do asfalto
+    for (let i = 0; i < 5; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '90,92,98'},.07)`; g.fillRect(Math.random() * w, Math.random() * h, 40 + Math.random() * 120, 30 + Math.random() * 90); }
+    g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h * 0.62); for (let x = 0; x <= w; x += 16) g.lineTo(x, h * 0.62 + (Math.random() - 0.5) * 3); g.stroke();
   });
+  // borracha da trajetória (faixa escura) e marcas de pneu nas freadas
+  tex.rubber = O3.canvasTex(64, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const gr = g.createLinearGradient(0, 0, w, 0); gr.addColorStop(0, 'rgba(10,10,12,0)'); gr.addColorStop(0.3, 'rgba(10,10,12,.5)'); gr.addColorStop(0.7, 'rgba(10,10,12,.5)'); gr.addColorStop(1, 'rgba(10,10,12,0)');
+    g.fillStyle = gr; g.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * 0.25})`; g.fillRect(8 + Math.random() * (w - 16), Math.random() * h, 1.5, 20 + Math.random() * 60); }
+  });
+  // barreira Tecpro: blocos encaixados, alternando duas cores
+  tex.tecpro = O3.canvasTex(256, 64, (g, w, h) => {
+    const cols = th.tecpro || ['#d71920', '#f2f2f2'];
+    for (let i = 0; i < 8; i++) { g.fillStyle = cols[i % 2]; g.fillRect(i * w / 8, 0, w / 8, h); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(i * w / 8, 0, 2, h); }
+    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(255,255,255,.18)'); gr.addColorStop(0.5, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.35)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+  });
+  tex.concrete = O3.canvasTex(128, 32, (g, w, h) => { O3.noise(g, w, h, '#b9bcc0', 0.18, 1500); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, h - 3, w, 3); });
   const kc = th.kerb || ['#d6121a', '#f4f4f4'];
-  tex.kerb = O3.canvasTex(64, 128, (g, w, h) => { g.fillStyle = kc[0]; g.fillRect(0, 0, w, h / 2); g.fillStyle = kc[1]; g.fillRect(0, h / 2, w, h / 2); g.fillStyle = 'rgba(0,0,0,.18)'; g.fillRect(w - 6, 0, 6, h); });
+  tex.kerb = O3.canvasTex(64, 128, (g, w, h) => { g.fillStyle = kc[0]; g.fillRect(0, 0, w, h / 2); g.fillStyle = kc[1]; g.fillRect(0, h / 2, w, h / 2); for (let y = 0; y < h; y += 8) { g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(0, y, w, 2); g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(0, y + 2, w, 1); } g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(w - 6, 0, 6, h); O3.noise(g, 0, 0, '#000', 0, 0); });
   const gc = th.grass || [th.ground, th.ground];
   tex.grass = O3.canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = gc[0]; g.fillRect(0, 0, w, h); g.globalAlpha = 0.55; for (let i = 1; i < 8; i += 2) { g.fillStyle = gc[1]; g.fillRect(0, i * h / 8, w, h / 8); } g.globalAlpha = 1;
@@ -222,6 +246,77 @@ O3.merge = function (parts) {
   return out;
 };
 
+
+// Céu em domo (degradê, sol e névoa no horizonte), nuvens ou estrelas, e o mapa de ambiente que dá
+// reflexos realistas à pintura, ao carbono e ao metal dos carros
+O3.SKY = {
+  day: { top: 0x2a64b8, mid: 0x7fb2e6, hor: 0xdbe8f2, sun: 0xfff2d6, sunI: 1.0, sunDir: [0.35, 0.62, 0.7] },
+  overcast: { top: 0x7d8792, mid: 0xa9b1ba, hor: 0xd2d7dc, sun: 0xffffff, sunI: 0.15, sunDir: [0.3, 0.7, 0.6] },
+  dusk: { top: 0x1a1c48, mid: 0xb04a5a, hor: 0xf6a35e, sun: 0xffb070, sunI: 1.0, sunDir: [-0.8, 0.12, 0.55] },
+  night: { top: 0x01030a, mid: 0x08132c, hor: 0x24304e, sun: 0xbcd0ff, sunI: 0.0, sunDir: [0.2, 0.8, 0.4] },
+};
+O3.atmos = function (T, renderer, scene, th) {
+  const k = O3.SKY[th.time] || O3.SKY.day; const sd = new T.Vector3(...k.sunDir).normalize();
+  const mat = new T.ShaderMaterial({
+    side: T.BackSide, depthWrite: false, fog: false,
+    uniforms: { top: { value: new T.Color(k.top) }, mid: { value: new T.Color(k.mid) }, hor: { value: new T.Color(k.hor) }, sunC: { value: new T.Color(k.sun) }, sunD: { value: sd }, sunI: { value: k.sunI } },
+    vertexShader: 'varying vec3 vD; void main(){ vD = normalize(position); vec4 p = modelViewMatrix * vec4(position,1.0); gl_Position = projectionMatrix * p; gl_Position.z = gl_Position.w; }',
+    fragmentShader: `uniform vec3 top, mid, hor, sunC, sunD; uniform float sunI; varying vec3 vD;
+      void main(){ float h = clamp(vD.y, -0.2, 1.0);
+        vec3 c = h < 0.12 ? mix(hor, mid, smoothstep(-0.05, 0.12, h)) : mix(mid, top, smoothstep(0.12, 0.75, h));
+        float sd = max(dot(normalize(vD), sunD), 0.0);
+        c += sunC * sunI * (pow(sd, 900.0) * 6.0 + pow(sd, 24.0) * 0.35 + pow(sd, 4.0) * 0.12);
+        gl_FragColor = vec4(c, 1.0); }`,
+  });
+  const dome = new T.Mesh(new T.SphereGeometry(4000, 48, 24), mat); dome.renderOrder = -10; dome.frustumCulled = false;
+  scene.add(dome); scene.background = null;
+  // nuvens (dia/nublado/entardecer) ou estrelas (noite)
+  if (th.time === 'night') {
+    const n = 1600, pos = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) { const u = Math.random() * 2 * Math.PI, v = 0.08 + Math.random() * 0.9; const r = 3800; pos[i * 3] = Math.cos(u) * Math.sqrt(1 - v * v) * r; pos[i * 3 + 1] = v * r; pos[i * 3 + 2] = Math.sin(u) * Math.sqrt(1 - v * v) * r; }
+    const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3));
+    const stars = new T.Points(g, new T.PointsMaterial({ color: 0xffffff, size: 2.2, sizeAttenuation: false, transparent: true, opacity: 0.75, fog: false, depthWrite: false })); stars.frustumCulled = false; scene.add(stars);
+  } else {
+    const ct = O3.canvasTex(256, 128, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      for (let i = 0; i < 46; i++) { const x = 30 + Math.random() * (w - 60), y = 40 + Math.random() * 50, r = 14 + Math.random() * 26; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,.55)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.beginPath(); g.arc(x, y, r, 0, 6.3); g.fill(); }
+    }, false);
+    const tint = th.time === 'dusk' ? 0xffc2a0 : th.time === 'overcast' ? 0xd8dde2 : 0xffffff;
+    const cm = new T.SpriteMaterial({ map: ct, color: tint, transparent: true, depthWrite: false, fog: false, opacity: th.time === 'overcast' ? 0.95 : 0.8 });
+    const nC = th.time === 'overcast' ? 60 : 26;
+    for (let i = 0; i < nC; i++) { const sp = new T.Sprite(cm); const a = Math.random() * 6.28, r = 1800 + Math.random() * 1600; sp.position.set(Math.cos(a) * r, 300 + Math.random() * 520, Math.sin(a) * r); const sc = 700 + Math.random() * 900; sp.scale.set(sc, sc * 0.42, 1); sp.renderOrder = -9; scene.add(sp); }
+  }
+  // mapa de ambiente para reflexos (gerado uma vez a partir do próprio céu e de um "chão" da cor do lugar)
+  if (O3.quality === 'alta') {
+    try {
+      const es = new T.Scene(); const sg = new T.SphereGeometry(60, 32, 16); const cols = []; const cT = new T.Color(k.top), cM = new T.Color(k.mid), cH = new T.Color(k.hor);
+      const pa = sg.attributes.position; for (let i = 0; i < pa.count; i++) { const h = pa.getY(i) / 60; const c = h < 0.12 ? cH.clone().lerp(cM, U.clamp((h + 0.05) / 0.17, 0, 1)) : cM.clone().lerp(cT, U.clamp((h - 0.12) / 0.63, 0, 1)); cols.push(c.r, c.g, c.b); }
+      sg.setAttribute('color', new T.Float32BufferAttribute(cols, 3));
+      es.add(new T.Mesh(sg, new T.MeshBasicMaterial({ vertexColors: true, side: T.BackSide })));
+      if (k.sunI > 0.3) { const sunM = new T.Mesh(new T.SphereGeometry(4, 12, 8), new T.MeshBasicMaterial({ color: new T.Color(k.sun).multiplyScalar(6) })); sunM.position.copy(sd).multiplyScalar(50); es.add(sunM); }
+      const gnd = new T.Mesh(new T.CircleGeometry(95, 24), new T.MeshBasicMaterial({ color: new T.Color(0x34353a).lerp(new T.Color(th.ground || '#5a6a4a'), 0.2).multiplyScalar(th.time === 'night' ? 0.25 : 0.7) })); gnd.rotation.x = -Math.PI / 2; gnd.position.y = -2; gnd.scale.setScalar(0.6); es.add(gnd);
+      if (th.time === 'night') for (let i = 0; i < 10; i++) { const l = new T.Mesh(new T.PlaneGeometry(14, 4), new T.MeshBasicMaterial({ color: 0xfff1d0, side: T.DoubleSide })); const a = i / 10 * 6.28; l.position.set(Math.cos(a) * 60, 22, Math.sin(a) * 60); l.lookAt(0, 0, 0); es.add(l); }
+      const pm = new T.PMREMGenerator(renderer); scene.environment = pm.fromScene(es, 0.02, 0.1, 200).texture; pm.dispose();
+    } catch (e) { scene.environment = null; }
+  }
+  return { dome, sunDir: sd };
+};
+
+// Pós-processamento: brilho das luzes (bloom), antisserrilhado e correção de cor
+O3.makeComposer = function (T, renderer, scene, camera, th) {
+  if (!O3.fx || O3.quality !== 'alta') return null;
+  try {
+    const comp = new T.EffectComposer(renderer);
+    comp.addPass(new T.RenderPass(scene, camera));
+    const night = th.time === 'night';
+    const bloom = new T.UnrealBloomPass(new T.Vector2(512, 512), night ? 0.7 : 0.3, night ? 0.5 : 0.35, night ? 0.86 : 0.92);
+    comp.addPass(bloom);
+    const fxaa = new T.ShaderPass(T.FXAAShader); comp.addPass(fxaa);
+    comp.addPass(new T.ShaderPass(T.GammaCorrectionShader));
+    return { comp, fxaa, bloom };
+  } catch (e) { return null; }
+};
+
 // ---------- Construção da cena ----------
 // ---------- Construção da cena ----------
 O3.THEME_DEFAULT = { time: 'day', ground: '#4e8a3a', grass: ['#4f8f3b', '#5a9a43'], runoff: 'asphalt', trees: 'decid', treeDensity: 0.6 };
@@ -238,15 +333,18 @@ O3.build = function (tid) {
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
   const tex = O3.textures(th);
   const scene = new T.Scene();
-  scene.background = tex.sky;
+  const atm = O3.atmos(T, renderer, scene, th);
   const fogC = { night: 0x0c1630, dusk: 0xd08a6a, overcast: 0xb7bec6, day: 0xc6dcec }[th.time] || 0xc6dcec;
   scene.fog = new T.Fog(fogC, night ? 260 : 320, night ? 1400 : overcast ? 1300 : 2200);
+  scene.fog.color.setHex((O3.SKY[th.time] || O3.SKY.day).hor);
   scene.add(new T.HemisphereLight(night ? 0x9fb3e0 : dusk ? 0xffc6a0 : 0xdfefff, night ? 0x1a2216 : 0x4c6a3c, night ? 0.9 : overcast ? 0.95 : 0.75));
   const sun = new T.DirectionalLight(night ? 0xfff1d6 : dusk ? 0xffa36b : 0xfff6e8, night ? 0.75 : overcast ? 0.55 : dusk ? 1.0 : 1.25);
   sun.castShadow = !overcast; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 400 }); sun.shadow.bias = -0.0004;
   scene.add(sun); scene.add(sun.target);
-  const camera = new T.PerspectiveCamera(70, 16 / 9, 0.05, 6000);
+  const camera = new T.PerspectiveCamera(70, 16 / 9, 0.05, 9000);
+  const fx = O3.makeComposer(T, renderer, scene, camera, th);
+  if (O3.quality !== 'alta') { renderer.shadowMap.type = T.PCFShadowMap; renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1)); }
 
   // amostras do traçado em metros
   const L = tr.km * 1000; const N = Math.min(3000, Math.round(L / 2.2));
@@ -336,11 +434,19 @@ O3.build = function (tid) {
   const outerSide = (i) => { let a = 0; for (let d = -10; d <= 10; d += 2) a += kap3[(i + d + N) % N]; return a > 0 ? -1 : 1; }; // lado de fora da curva
 
   // asfalto (largura real), linhas e zebras
-  ribbon((j) => -wL(j), wR, 0.02, 0.02, lam({ map: tex.asphalt, side: T.DoubleSide }), 14);
+  const asphM = O3.quality === 'alta' ? new T.MeshStandardMaterial({ map: tex.asphalt, roughness: 0.82, metalness: 0, envMapIntensity: 0.35, side: T.DoubleSide }) : lam({ map: tex.asphalt, side: T.DoubleSide });
+  ribbon((j) => -wL(j), wR, 0.02, 0.02, asphM, 9);
+  // borracha acumulada na trajetória ideal
+  const rubM = new T.MeshBasicMaterial({ map: tex.rubber, transparent: true, depthWrite: false, opacity: night ? 0.55 : 0.75, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
+  ribbon((j) => line[j] * 0.85 - 1.3, (j) => line[j] * 0.85 + 1.3, 0.024, 0.024, rubM, 18, 0, 1, { shadow: true });
   const white = lam({ color: 0xf0f0f0, side: T.DoubleSide });
   ribbon((j) => wR(j) - 0.4, (j) => wR(j) - 0.15, 0.03, 0.03, white, 50); ribbon((j) => -wL(j) + 0.15, (j) => -wL(j) + 0.4, 0.03, 0.03, white, 50);
   const kerbMat = lam({ map: tex.kerb, side: T.DoubleSide });
-  runs(isCorner, (a, b) => { ribbon(wR, (j) => wR(j) + 1.5, 0.05, 0.08, kerbMat, 4, a, b); ribbon((j) => -wL(j) - 1.5, (j) => -wL(j), 0.08, 0.05, kerbMat, 4, a, b); });
+  const kerbSide = lam({ color: 0x2a2a2e, side: T.DoubleSide });
+  runs(isCorner, (a, b) => {
+    ribbon(wR, (j) => wR(j) + 1.5, 0.03, 0.1, kerbMat, 4, a, b); ribbon((j) => -wL(j) - 1.5, (j) => -wL(j), 0.1, 0.03, kerbMat, 4, a, b);
+    ribbon((j) => wR(j) + 1.5, (j) => wR(j) + 1.5, 0.1, 0.0, kerbSide, 4, a, b); ribbon((j) => -wL(j) - 1.5, (j) => -wL(j) - 1.5, 0.0, 0.1, kerbSide, 4, a, b);
+  });
 
   // muros: recuam onde outro trecho da pista passa perto
   const runoff = street ? 2.6 : 12;
@@ -377,7 +483,16 @@ O3.build = function (tid) {
   const wallMat = lam({ map: tex.wall, side: T.DoubleSide });
   const stoneMat = lam({ map: tex.sandstone, side: T.DoubleSide });
   const inCastle = (i) => th.castle && i / N >= th.castle[0] && i / N <= th.castle[1];
-  runs((i) => !inCastle(i), (a, b) => { ribbon(wallP, wallP, 0, 1.15, wallMat, 60, a, b); ribbon(wallN, wallN, 1.15, 0, wallMat, 60, a, b); });
+  const capM = lam({ map: tex.concrete, side: T.DoubleSide });
+  runs((i) => !inCastle(i), (a, b) => {
+    ribbon(wallP, wallP, 0, 1.15, wallMat, 60, a, b); ribbon(wallN, wallN, 1.15, 0, wallMat, 60, a, b);
+    ribbon(wallP, (j) => wallP(j) + 0.35, 1.15, 1.15, capM, 4, a, b); ribbon((j) => wallN(j) - 0.35, wallN, 1.15, 1.15, capM, 4, a, b);
+  });
+  if (!street) { // barreiras Tecpro na frente do muro, onde os carros chegariam numa escapada
+    const tecM = lam({ map: tex.tecpro, side: T.DoubleSide });
+    runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => { ribbon((j) => wallP(j) - 1.0, (j) => wallP(j) - 1.0, 0, 1.0, tecM, 4, a, b); ribbon((j) => wallP(j) - 1.0, wallP, 1.0, 1.0, tecM, 8, a, b); });
+    runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => { ribbon((j) => wallN(j) + 1.0, (j) => wallN(j) + 1.0, 1.0, 0, tecM, 4, a, b); ribbon(wallN, (j) => wallN(j) + 1.0, 1.0, 1.0, tecM, 8, a, b); });
+  }
   if (th.castle) runs(inCastle, (a, b) => { ribbon(wallP, wallP, 0, 7, stoneMat, 8, a, b); ribbon(wallN, wallN, 7, 0, stoneMat, 8, a, b); });
   // alambrado: em circuito de rua em toda parte; em circuito permanente só do lado de fora das curvas
   const fenceMat = new T.MeshBasicMaterial({ map: tex.fence, transparent: true, side: T.DoubleSide, depthWrite: false });
@@ -385,6 +500,14 @@ O3.build = function (tid) {
   else {
     runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) + 0.3, 1.15, 3.8, fenceMat, 3, a, b, { shadow: false }));
     runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => ribbon((j) => wallN(j) - 0.3, (j) => wallN(j) - 0.3, 3.8, 1.15, fenceMat, 3, a, b, { shadow: false }));
+  }
+  { // postes do alambrado a cada ~6 m
+    const pts = []; const addPosts = (latf, a, b) => { for (let d = a; d < b; d += 6 / L) { const p = at(d, latf(Math.floor(((d % 1) + 1) % 1 * N) % N)); pts.push(p); } };
+    if (street) { addPosts((j) => wallP(j) + 0.3, 0, 1); addPosts((j) => wallN(j) - 0.3, 0, 1); }
+    else { runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => addPosts((j) => wallP(j) + 0.3, a, b)); runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => addPosts((j) => wallN(j) - 0.3, a, b)); }
+    const hgt = street ? 4.2 : 3.8; const pg = new T.CylinderGeometry(0.05, 0.06, hgt, 6); pg.translate(0, hgt / 2, 0);
+    const im = new T.InstancedMesh(pg, lam({ color: 0x8f959c }), Math.max(1, pts.length)); const mm = new T.Matrix4();
+    pts.forEach((p, i) => { mm.makeTranslation(p.x, 0, p.z); im.setMatrixAt(i, mm); }); im.count = pts.length; scene.add(im);
   }
   // chão
   let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9; P.forEach(([x, z]) => { mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mnz = Math.min(mnz, z); mxz = Math.max(mxz, z); });
@@ -487,7 +610,7 @@ O3.build = function (tid) {
   O3.vegetation(T, scene, th, { N, at, clearance, wd, W2, nearTV, night, rawAt, inWater });
   // cidade, relevo e marcos do lugar
   O3.scenery(T, scene, th, tex, { tid, N, L, at, rawAt, clearance, farFromTrack, wd, W2, night, bbox: [mnx, mxx, mnz, mxz], waterMat, allow, inWater, seaU, seaEdge });
-  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex };
+  O3.r = { renderer, fx, atm, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null; O3.scCar = null;
   O3.ready = true;
 };
@@ -519,7 +642,7 @@ O3.vegetation = function (T, scene, th, c) {
   else if (kind === 'dunes') { trunkGeo = null; crownGeo = new T.SphereGeometry(6, 8, 5, 0, Math.PI * 2, 0, Math.PI / 2); crownY = 0; crownCols = [0xd6c08e, 0xc9b27e, 0x9aa560]; }
   else { trunkGeo = new T.CylinderGeometry(0.25, 0.35, 3, 6); crownGeo = new T.IcosahedronGeometry(2.8, 1); trunkY = 1.5; crownY = 5; crownCols = [0x2f6b2a, 0x3a7a30, 0x2a5f27, 0x4a8236]; }
   const trunk = trunkGeo ? new T.InstancedMesh(trunkGeo, lam({ color: shade(trunkCol) }), count) : null;
-  const crown = new T.InstancedMesh(crownGeo, lam({ color: 0xffffff, flatShading: true }), count);
+  const crown = new T.InstancedMesh(crownGeo, lam({ color: 0xffffff }), count);
   let placed = 0, tries = 0; const col = new T.Color();
   while (placed < count && tries++ < count * 25) {
     const j = Math.floor(Math.random() * N); const far = Math.random() < 0.35;
@@ -580,8 +703,8 @@ O3.scenery = function (T, scene, th, tex, c) {
   }
   // ---- relevo distante ----
   const ring = (n, rMin, rMax, hMin, hMax, colHex, snow) => {
-    const geo = new T.ConeGeometry(1, 1, 9, 1); geo.translate(0, 0.5, 0); const im = new T.InstancedMesh(geo, lam({ color: colHex, flatShading: true }), n);
-    const caps = snow ? new T.InstancedMesh(geo, lam({ color: 0xf4f6f8, flatShading: true }), n) : null;
+    const geo = new T.ConeGeometry(1, 1, 9, 1); geo.translate(0, 0.5, 0); const im = new T.InstancedMesh(geo, lam({ color: colHex }), n);
+    const caps = snow ? new T.InstancedMesh(geo, lam({ color: 0xf4f6f8 }), n) : null;
     for (let i = 0; i < n; i++) {
       const a = (i / n) * 6.28 + Math.random() * 0.3; const r = half + rMin + Math.random() * (rMax - rMin); const h = hMin + Math.random() * (hMax - hMin); const w = h * (2.2 + Math.random() * 1.5);
       q.setFromAxisAngle(up, Math.random() * 6); sc.set(w, h, w * (0.8 + Math.random() * 0.4)); ps.set(cx + Math.cos(a) * r, -2, cz + Math.sin(a) * r); mtx.compose(ps, q, sc); im.setMatrixAt(i, mtx);
@@ -641,7 +764,7 @@ O3.scenery = function (T, scene, th, tex, c) {
         const fl = new T.Mesh(new T.CylinderGeometry(4, 22, h, 12), mat); fl.scale.z = 0.7; fl.position.set(dx, h / 2, dz); fl.rotation.z = dx * 0.0015; g.add(fl);
       });
       add(g, x, 40, z); // sobre a colina
-      const hill = new T.Mesh(new T.ConeGeometry(320, 40, 16), lam({ color: 0xa89c84, flatShading: true })); hill.position.set(x, 20, z); scene.add(hill);
+      const hill = new T.Mesh(new T.ConeGeometry(320, 40, 16), lam({ color: 0xa89c84 })); hill.position.set(x, 20, z); scene.add(hill);
     } else if (m.type === 'mbs') {
       const mat = lam({ color: 0xc9d4de, ...glow(0xfff0cc, 0.6) });
       for (let i = 0; i < 3; i++) { const tw = new T.Mesh(new T.BoxGeometry(24, 190, 34), mat); tw.position.set((i - 1) * 50, 95, 0); g.add(tw); }
@@ -684,7 +807,27 @@ O3.dispose = function () {
 
 // ---------- Carro ----------
 O3._mats = {};
-O3.mat = function (key, make) { return O3._mats[key] || (O3._mats[key] = make()); };
+O3.mat = function (key, make) { key = O3.quality + ':' + key; return O3._mats[key] || (O3._mats[key] = make()); };
+// materiais físicos (reflexos do ambiente, verniz na pintura) na qualidade alta; Phong na leve
+O3.pbr = function (kind, o = {}) {
+  const T = THREE; const hi = O3.quality === 'alta';
+  if (!hi) return new T.MeshPhongMaterial(Object.assign({ shininess: kind === 'tyre' ? 8 : kind === 'carbon' ? 55 : 95, specular: kind === 'tyre' ? 0x111111 : 0x666666 }, o));
+  if (kind === 'paint') return new T.MeshPhysicalMaterial(Object.assign({ roughness: 0.36, metalness: 0.18, clearcoat: 1, clearcoatRoughness: 0.06, envMapIntensity: 0.85 }, o));
+  if (kind === 'carbon') return new T.MeshPhysicalMaterial(Object.assign({ roughness: 0.5, metalness: 0.1, clearcoat: 0.5, clearcoatRoughness: 0.15, envMapIntensity: 0.55, map: O3.carbonTex() }, o));
+  if (kind === 'metal') return new T.MeshStandardMaterial(Object.assign({ roughness: 0.25, metalness: 1 }, o));
+  if (kind === 'tyre') return new T.MeshStandardMaterial(Object.assign({ roughness: 0.88, metalness: 0 }, o));
+  if (kind === 'glass') return new T.MeshPhysicalMaterial(Object.assign({ roughness: 0.04, metalness: 0.5, clearcoat: 1 }, o));
+  return new T.MeshStandardMaterial(Object.assign({ roughness: 0.55, metalness: 0.1 }, o));
+};
+// trama de fibra de carbono (sarja 2x2)
+O3.carbonTex = function () {
+  if (O3._carbon) return O3._carbon;
+  const t = O3.canvasTex(64, 64, (g, w, h) => {
+    g.fillStyle = '#1b1d21'; g.fillRect(0, 0, w, h);
+    for (let y = 0; y < h; y += 8) for (let x = 0; x < w; x += 8) { const on = ((x + y) / 8) % 4 < 2; const gr = g.createLinearGradient(x, y, x + 8, y + 8); gr.addColorStop(0, on ? '#2c2f35' : '#141518'); gr.addColorStop(1, on ? '#1a1c20' : '#24262b'); g.fillStyle = gr; g.fillRect(x, y, 8, 8); }
+  });
+  t.repeat.set(18, 18); O3._carbon = t; return t;
+};
 // ---------- Carro (inspirado no regulamento de 2026: 3,4 m de entre-eixos, 1,9 m de largura, rodas de 18") ----------
 // Desenho da pintura de cada equipe: textura "desenrolada" da carroceria.
 // x da textura = comprimento do carro (bico -> traseira); y = volta em torno da seção (0 embaixo, 0,5 em cima, 1 embaixo de novo)
@@ -829,17 +972,17 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   const liv = O3.LIVERY[teamId] || [colorOverride || (G.team(teamId) || {}).color || '#888', '#16181b'];
   const matte = false; // em 2026 as pinturas voltaram a ser brilhantes (a Red Bull inclusive)
   const kit = (O3.KIT[teamId] || ['#16181b', liv[0], liv[1], liv[1], '#16181b', liv[0], liv[1], '#16181b']);
-  const solid = (c, sh = 90) => O3.mat('s' + c + sh, () => (c === 'chrome' ? new T.MeshPhongMaterial({ color: 0xd9dde2, shininess: 160, specular: 0xffffff }) : new T.MeshPhongMaterial({ color: new T.Color(c).convertSRGBToLinear(), shininess: sh, specular: 0x555555 })));
+  const solid = (c, sh = 90) => O3.mat('s' + c + sh, () => (c === 'chrome' ? O3.pbr('metal', { color: 0xe6e9ee, roughness: 0.12 }) : c === '#16181b' ? O3.pbr('carbon') : O3.pbr('paint', { color: new T.Color(c).convertSRGBToLinear(), roughness: sh < 60 ? 0.5 : 0.36 })));
   const num = opts.number;
-  const bodyM = O3.mat('body' + teamId + liv[0] + '#' + num, () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0], 'body', num), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
-  const podM = O3.mat('pod' + teamId + liv[0], () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0], 'pod'), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
-  const paint = O3.mat('p' + liv[0] + matte, () => new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: matte ? 18 : 90, specular: 0x555555 }));
-  const accent = O3.mat('a' + liv[1], () => new T.MeshPhongMaterial({ color: new T.Color(liv[1]).convertSRGBToLinear(), shininess: 90, specular: 0x555555 }));
-  const carbon = O3.mat('carbon', () => new T.MeshPhongMaterial({ color: 0x17191d, shininess: 55, specular: 0x3a3a3a }));
-  const dark = O3.mat('dark', () => new T.MeshPhongMaterial({ color: 0x050607, shininess: 100, specular: 0x888888 }));
-  const metal = O3.mat('metal', () => new T.MeshPhongMaterial({ color: 0x8d939b, shininess: 120, specular: 0xbbbbbb }));
+  const bodyM = O3.mat('body' + teamId + liv[0] + '#' + num, () => O3.pbr('paint', { map: O3.liveryTex(teamId, liv[0], 'body', num) }));
+  const podM = O3.mat('pod' + teamId + liv[0], () => O3.pbr('paint', { map: O3.liveryTex(teamId, liv[0], 'pod') }));
+  const paint = O3.mat('p' + liv[0] + matte, () => O3.pbr('paint', { color: new T.Color(liv[0]).convertSRGBToLinear() }));
+  const accent = O3.mat('a' + liv[1], () => O3.pbr('paint', { color: new T.Color(liv[1]).convertSRGBToLinear() }));
+  const carbon = O3.mat('carbon', () => O3.pbr('carbon', O3.quality === 'alta' ? {} : { color: 0x17191d }));
+  const dark = O3.mat('dark', () => O3.pbr('glass', { color: 0x060708 }));
+  const metal = O3.mat('metal', () => O3.pbr('metal', { color: 0xb5bac2 }));
   const redL = O3.mat('rainlight', () => new T.MeshBasicMaterial({ color: 0xff1a1a }));
-  const tcamM = O3.mat('tcam' + (opts.tcam || 'k'), () => new T.MeshPhongMaterial({ color: opts.tcam ? 0xffe100 : 0x0b0c0e, shininess: 60 }));
+  const tcamM = O3.mat('tcam' + (opts.tcam || 'k'), () => O3.pbr('paint', { color: opts.tcam ? 0xffe100 : 0x0b0c0e }));
   const parts = [];
   const push = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const m = new T.Object3D(); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.updateMatrix(); parts.push({ geo, mat, matrix: m.matrix }); };
   const box = (w, h, d, mat, x, y, z, rx, ry, rz) => push(new T.BoxGeometry(w, h, d), mat, x, y, z, rx, ry, rz);
@@ -856,7 +999,7 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
     [-2.9, 0.045, 0.2, 0.15, 2.4], [-2.6, 0.08, 0.255, 0.145, 2.6], [-2.2, 0.13, 0.33, 0.15, 2.8], [-1.78, 0.19, 0.44, 0.16, 3],
     [-1.3, 0.27, 0.54, 0.13, 3.2], [-0.85, 0.36, 0.6, 0.1, 3.4], [-0.3, 0.4, 0.58, 0.085, 3.4], [0.08, 0.41, 0.6, 0.085, 3.2],
     [0.55, 0.36, 0.76, 0.1, 3], [1.05, 0.27, 0.68, 0.12, 2.8], [1.6, 0.16, 0.55, 0.17, 2.6], [2.1, 0.09, 0.46, 0.23, 2.4], [2.32, 0.05, 0.42, 0.29, 2.2],
-  ], 28, 5), bodyM);
+  ], O3.quality === 'alta' ? 44 : 28, O3.quality === 'alta' ? 10 : 5), bodyM);
   // tomada de ar sobre a cabeça do piloto (santantônio), descendo até a capa do motor
   push(O3.loft([[-0.02, 0.1, 0.96, 0.66, 2.6], [0.18, 0.135, 1.03, 0.62, 2.8], [0.6, 0.12, 0.92, 0.6, 2.8], [1.15, 0.07, 0.76, 0.6, 2.6], [1.5, 0.03, 0.64, 0.58, 2.4]], 20, 5), bodyM);
   push(new T.CircleGeometry(1, 20), dark, 0, 0.84, -0.035, 0, Math.PI, 0); parts[parts.length - 1].matrix.multiply(new T.Matrix4().makeScale(0.085, 0.095, 1));
@@ -865,7 +1008,7 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
     push(O3.loft([
       [-0.62, 0.13, 0.57, 0.3, 4, sx * 0.56], [-0.48, 0.19, 0.6, 0.22, 4, sx * 0.56], [-0.1, 0.22, 0.59, 0.15, 3.6, sx * 0.55], [0.45, 0.19, 0.5, 0.12, 3.2, sx * 0.5],
       [0.95, 0.13, 0.38, 0.12, 3, sx * 0.42], [1.4, 0.06, 0.27, 0.14, 2.6, sx * 0.33],
-    ], 20, 5), podM);
+    ], O3.quality === 'alta' ? 32 : 20, O3.quality === 'alta' ? 9 : 5), podM);
     box(0.24, 0.22, 0.02, dark, sx * 0.56, 0.44, -0.63);                       // boca da entrada de ar
     prof([[-0.45, 0.13], [-0.45, 0.6], [-0.4, 0.62], [-0.4, 0.13]], 0.02, carbon, sx * 0.79);  // defletor vertical
   }
@@ -919,9 +1062,9 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   helmet.add(hm, stripe, visor); body.add(helmet);
   // rodas: pneu com flanco arredondado, aro de 18", faixa do composto
   const wheels = [];
-  const tyreM = O3.mat('tyre2', () => new T.MeshPhongMaterial({ color: 0x18181a, shininess: 8, specular: 0x111111 }));
-  const rimM = O3.mat('rim2', () => new T.MeshPhongMaterial({ color: 0x2a2d32, shininess: 120, specular: 0x999999 }));
-  const tyreGeo = (r, w) => { const pts = [[0.235, -w / 2], [0.3, -w / 2], [r - 0.012, -w / 2 + 0.01], [r, -w / 2 + 0.045], [r, w / 2 - 0.045], [r - 0.012, w / 2 - 0.01], [0.3, w / 2], [0.235, w / 2]].map(([a, b]) => new T.Vector2(a, b)); const gg = new T.LatheGeometry(pts, 36); gg.rotateZ(Math.PI / 2); return gg; };
+  const tyreM = O3.mat('tyre2', () => O3.pbr('tyre', { color: 0x1b1b1e }));
+  const rimM = O3.mat('rim2', () => O3.pbr('metal', { color: 0x30343a, roughness: 0.32 }));
+  const tyreGeo = (r, w) => { const pts = [[0.235, -w / 2], [0.3, -w / 2], [r - 0.012, -w / 2 + 0.01], [r, -w / 2 + 0.045], [r, w / 2 - 0.045], [r - 0.012, w / 2 - 0.01], [0.3, w / 2], [0.235, w / 2]].map(([a, b]) => new T.Vector2(a, b)); const gg = new T.LatheGeometry(pts, O3.quality === 'alta' ? 56 : 32); gg.rotateZ(Math.PI / 2); return gg; };
   for (const [x, z, w, front] of [[-0.79, -1.8, 0.29, 1], [0.79, -1.8, 0.29, 1], [-0.765, 1.6, 0.37, 0], [0.765, 1.6, 0.37, 0]]) {
     const r = 0.36; const steer = new T.Group(); steer.position.set(x, r, z); const spin = new T.Group(); steer.add(spin);
     const ty = new T.Mesh(tyreGeo(r, w), tyreM); ty.castShadow = true; spin.add(ty);
@@ -946,14 +1089,14 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
 // Safety car: um GT de rua (não um carro de F1), com a barra de luzes no teto
 O3.makeSafetyCar = function () {
   const T = THREE; const g = new T.Group(); const body = new T.Group(); g.add(body);
-  const paintM = new T.MeshPhongMaterial({ color: 0x9aa0a6, shininess: 110, specular: 0x999999 });
-  const glass = new T.MeshPhongMaterial({ color: 0x0b0e12, shininess: 140, specular: 0xaaaaaa });
+  const paintM = O3.pbr('paint', { color: 0xa9aeb4, metalness: 0.55, roughness: 0.3 });
+  const glass = O3.pbr('glass', { color: 0x0b0e12 });
   const parts = []; const push = (geo, mat, x = 0, y = 0, z = 0) => { const m = new T.Matrix4().makeTranslation(x, y, z); parts.push({ geo, mat, matrix: m }); };
   push(O3.loft([[-2.3, 0.7, 0.62, 0.2, 3], [-2.0, 0.92, 0.72, 0.16, 4], [-0.9, 0.98, 0.82, 0.15, 5], [0.6, 0.98, 0.86, 0.15, 5], [1.9, 0.95, 0.85, 0.17, 4], [2.3, 0.82, 0.8, 0.22, 3]], 28, 5), paintM);
   push(O3.loft([[-0.95, 0.6, 0.86, 0.8, 3], [-0.6, 0.72, 1.2, 0.8, 4], [0.3, 0.72, 1.22, 0.8, 4], [1.25, 0.6, 0.95, 0.82, 3]], 24, 5), glass);
   push(new T.BoxGeometry(1.8, 0.06, 0.3), paintM, 0, 0.86, 2.2);
   const merged = O3.merge(parts); merged.forEach((m) => { m.castShadow = true; body.add(m); });
-  const tyre = new T.MeshPhongMaterial({ color: 0x151517, shininess: 10 }); const rim = new T.MeshPhongMaterial({ color: 0xc0c4c8, shininess: 120 });
+  const tyre = O3.pbr('tyre', { color: 0x151517 }); const rim = O3.pbr('metal', { color: 0xc0c4c8 });
   const wls = [];
   for (const [x, z] of [[-0.88, -1.45], [0.88, -1.45], [-0.88, 1.4], [0.88, 1.4]]) {
     const wg = new T.Group(); wg.position.set(x, 0.34, z); g.add(wg); wls.push(wg);
@@ -1012,8 +1155,8 @@ O3.makeCockpit = function (teamId) {
 // ---------- Quadro ----------
 O3.frame = function (dists, focusId) {
   const host = document.getElementById('o3wrap');
-  if (O3.mode === '2d' || !host || !window.THREE || O3.failed) return;
-  const R = S.wk.race; const tid = W.track().id;
+  if (O3.mode === '2d' || !host || !window.THREE || !O3._fxTried || O3.failed) return;
+  const R = O3.ctxR || S.wk.race; const tid = W.track().id;
   if (!O3.ready || O3.trackId !== tid) O3.build(tid);
   if (!O3.ready) return;
   const T = THREE;
@@ -1022,12 +1165,14 @@ O3.frame = function (dists, focusId) {
   const ease = (rate) => 1 - Math.exp(-rate * dt);
   if (renderer.domElement.parentNode !== host) host.appendChild(renderer.domElement);
   const w = host.clientWidth, hgt = host.clientHeight;
-  if (w && hgt && (O3._w !== w || O3._h !== hgt)) { O3._w = w; O3._h = hgt; renderer.setSize(w, hgt, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; camera.aspect = w / hgt; camera.updateProjectionMatrix(); }
+  if (w && hgt && (O3._w !== w || O3._h !== hgt)) { O3._w = w; O3._h = hgt; renderer.setSize(w, hgt, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; camera.aspect = w / hgt; camera.updateProjectionMatrix();
+    if (O3.r.fx) { const pr = renderer.getPixelRatio(); O3.r.fx.comp.setSize(w, hgt); O3.r.fx.fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (hgt * pr)); O3.r.fx.bloom.resolution.set(w / 2, hgt / 2); } }
   // luzes do pórtico
   const lightsOn = R.lap === 0 ? Math.min(5, Math.floor((now - W_UI.lights) / 650)) : 0;
   (O3.startLights || []).forEach((m, i) => m.material.color.setHex(i < lightsOn && now - W_UI.lights < W_UI.LIGHTS_MS - 350 ? 0xff2010 : 0x330808));
   // posição na pista (com pit lane) e faixas no pelotão
   const live = R.cars.map((c) => ({ c, d: dists[c.id], pit: c._inPit })).filter((o) => o.d !== undefined);
+  { const ids = new Set(live.map((o) => o.c.id)); for (const [id, m] of Object.entries(O3.cars)) if (!ids.has(id)) m.visible = false; }
   for (const o of live) {
     if (o.pit) {
       const k = o.c._pitK || 0; const ti = Math.max(0, S.teams.findIndex((t) => t.id === o.c.team)); const box = 0.3 + 0.5 * ti / Math.max(1, S.teams.length - 1); // cada equipe na sua garagem
@@ -1122,7 +1267,7 @@ O3.frame = function (dists, focusId) {
       ud0.pitch = (ud0.pitch || 0) + ((moving ? U.clamp(acc, -50, 15) * 0.00045 : 0) - (ud0.pitch || 0)) * ease(6);
       ud0.roll = (ud0.roll || 0) + ((moving ? U.clamp(lat_g, -50, 50) * 0.0004 : 0) - (ud0.roll || 0)) * ease(6);
       if (ud0.body) { ud0.body.rotation.x = ud0.pitch; ud0.body.rotation.z = ud0.roll; ud0.body.position.y = -Math.abs(ud0.roll) * 0.3; } }
-    m.visible = !(c.dnf && R.lap - c.laps > 1);
+    m.visible = !c._hidden && !(c.dnf && R.lap - c.laps > 1);
     // rodas: giro, esterço e cor do composto
     const ud = m.userData; let travel = prevD === undefined ? 0 : ((o.d - prevD + 1.5) % 1 - 0.5) * L;
     if (Math.abs(travel) > 200) travel = 0;
@@ -1218,12 +1363,18 @@ O3.frame = function (dists, focusId) {
     }
     camera.updateProjectionMatrix();
     // sombra acompanha o carro em foco
-    sun.position.set(car.position.x + 60, 120, car.position.z + 40); sun.target.position.copy(car.position); sun.target.updateMatrixWorld();
+    { const sdv = O3.r.atm.sunDir; sun.position.set(car.position.x + sdv.x * 160, Math.max(60, sdv.y * 160), car.position.z + sdv.z * 160); } sun.target.position.copy(car.position); sun.target.updateMatrixWorld();
   }
-  renderer.render(scene, camera);
+  if (O3.r.fx) O3.r.fx.comp.render(); else renderer.render(scene, camera);
   // HUD
   const hud = document.getElementById('o3hud'); const c = R.cars.find((x) => x.id === focusId);
-  if (hud && c && focus) {
+  if (hud && c && focus && R.quali) {
+    const pos = R.order.indexOf(c.id) + 1; const d = G.driver(c.id);
+    const v = O3.speedAt(prof, focus.d) * (c.last ? prof.lapTime / c.last : 0);
+    const kmh = focus.pit ? (c._pitK > 0.55 && c._pitK < 0.66 ? 0 : 80) : Math.round(v * 3.6);
+    hud.innerHTML = `<div class="hud-l"><b style="border-color:${G.team(c.team).color}">P${pos}</b><span>${U.esc(d.name)}</span><small>${G.team(c.team).name}</small></div>
+      <div class="hud-c"><b>${kmh}</b><small>km/h</small></div><div class="hud-r"><b class="qlap">${c.qHud || ''}</b></div>`;
+  } else if (hud && c && focus) {
     const alive = R.order.map((id) => R.cars.find((x) => x.id === id));
     const pos = alive.indexOf(c) + 1; const ahead = alive[pos - 2], behind = alive[pos];
     const v = O3.speedAt(prof, focus.d) * (c.last && R.lap > 0 ? prof.lapTime / c.last : 0);
@@ -1233,4 +1384,39 @@ O3.frame = function (dists, focusId) {
       <div class="hud-c"><b>${kmh}</b><small>km/h</small></div>
       <div class="hud-r">${h.tyre(c.tyre, c.age)}<small>${ahead && !c.dnf ? `à frente ${G.code(G.driver(ahead.id))} ${(c.total - ahead.total).toFixed(1)}s` : c.dnf ? c.dnf : 'líder'}</small><small>${behind && !behind.dnf && !c.dnf ? `atrás ${G.code(G.driver(behind.id))} ${(behind.total - c.total).toFixed(1)}s` : ''}</small></div>`;
   }
+};
+
+// ---------- Estúdio: foto do carro da equipe para as telas do jogo ----------
+O3._shots = {};
+O3.studio = function (teamId, color, number) {
+  const key = [teamId, color, number, O3.quality].join('|');
+  if (O3._shots[key]) return Promise.resolve(O3._shots[key]);
+  return O3.load().then(() => {
+    const T = THREE; const W0 = 1200, H0 = 560;
+    let r = O3._studioR;
+    if (!r) { r = O3._studioR = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true }); r.outputEncoding = T.sRGBEncoding; r.toneMapping = T.ACESFilmicToneMapping; r.toneMappingExposure = 1.05; r.shadowMap.enabled = true; r.shadowMap.type = T.PCFSoftShadowMap; }
+    r.setPixelRatio(1); r.setSize(W0, H0, false);
+    const scene = new T.Scene();
+    // ambiente de estúdio: fundo escuro com painéis de luz (dão os reflexos longos na pintura)
+    const es = new T.Scene(); es.add(new T.Mesh(new T.SphereGeometry(50, 24, 12), new T.MeshBasicMaterial({ color: 0x0b0b10, side: T.BackSide })));
+    [[0, 30, 0, 40, 12, 0xffffff, 3.2], [-30, 12, 10, 8, 30, 0xffffff, 1.6], [30, 10, -10, 8, 24, 0xff3b30, 1.4], [0, 8, -34, 40, 6, 0xffffff, 1.2]].forEach(([x, y, z, w, h, c, i]) => {
+      const m = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ color: new T.Color(c).multiplyScalar(i), side: T.DoubleSide })); m.position.set(x, y, z); m.lookAt(0, 0, 0); es.add(m); });
+    const pm = new T.PMREMGenerator(r); scene.environment = pm.fromScene(es, 0.03, 0.1, 200).texture; pm.dispose();
+    // piso invisível que só recebe a sombra, e um brilho suave embaixo do carro
+    const floor = new T.Mesh(new T.PlaneGeometry(30, 30), new T.ShadowMaterial({ opacity: 0.55 })); floor.rotation.x = -Math.PI / 2; floor.receiveShadow = true; scene.add(floor);
+    const gt = O3.canvasTex(256, 256, (g, w, h) => { const gr = g.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2); gr.addColorStop(0, 'rgba(255,255,255,.16)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, w, h); }, false);
+    const glow = new T.Mesh(new T.PlaneGeometry(9, 6), new T.MeshBasicMaterial({ map: gt, transparent: true, depthWrite: false })); glow.rotation.x = -Math.PI / 2; glow.position.y = 0.002; scene.add(glow);
+    scene.add(new T.HemisphereLight(0xffffff, 0x202028, 0.55));
+    const spot = new T.SpotLight(0xffffff, 1.6, 40, 0.7, 0.7); spot.position.set(3, 12, 4); spot.castShadow = true; spot.shadow.mapSize.set(2048, 2048); spot.shadow.bias = -0.0004; scene.add(spot);
+    const rim = new T.DirectionalLight(0xff4a3d, 0.9); rim.position.set(-8, 3, -6); scene.add(rim);
+    const fill = new T.DirectionalLight(0xbfd4ff, 0.5); fill.position.set(-6, 4, 8); scene.add(fill);
+    const car = O3.makeCar(teamId, color, { number, tcam: false }); car.userData.helmet.visible = true;
+    car.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
+    car.rotation.y = -1.22; scene.add(car);
+    const cam = new T.PerspectiveCamera(26, W0 / H0, 0.1, 100); cam.position.set(4.6, 1.55, -6.9); cam.lookAt(0.15, 0.4, 0.15);
+    r.render(scene, cam);
+    const url = r.domElement.toDataURL('image/png');
+    scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); });
+    O3._shots[key] = url; return url;
+  });
 };

@@ -256,9 +256,9 @@ W.runQualiSeg = function () {
     let runs;
     if (team.id === S.myTeam) runs = wk.qChoice[seat][seg];
     else runs = seg === 0 ? (team.prevPos <= 4 ? 1 : 2) : 2;
-    let best = { t: Infinity, note: '' };
-    for (let r = 0; r < runs; r++) { const l = W.qualiLap(d, team, seat, seg, r + (runs === 1 ? 1 : 0), wet); if (l.t < best.t) best = l; }
-    res.push({ id, team: team.id, t: best.t, note: best.t === Infinity ? best.note : '' });
+    let best = { t: Infinity, note: '' }; const laps = [];
+    for (let r = 0; r < runs; r++) { const l = W.qualiLap(d, team, seat, seg, r + (runs === 1 ? 1 : 0), wet); laps.push(l.t); if (l.t < best.t) best = l; }
+    res.push({ id, team: team.id, t: best.t, note: best.t === Infinity ? best.note : '', laps });
   }
   res.sort((a, b) => a.t - b.t);
   if (!wk.quali) wk.quali = [];
@@ -563,7 +563,7 @@ W.resolveOvertakes = function (arr, tr, lap) {
         if (car.me || ahead.me || j <= 3) W.log(`${W.carName(car)} ultrapassa ${W.carName(ahead)} pela ${U.ord(j)} posição`, car.me || ahead.me ? 'me' : '');
         if (U.chance(0.012)) { // toque
           const victim = U.chance(0.5) ? car : ahead;
-          if (U.chance(0.25)) { victim.dnf = 'Colisão'; W.log(`Toque! ${W.carName(victim)} abandona`, 'bad'); }
+          if (U.chance(0.25)) { victim.dnf = 'Colisão'; victim.laps = lap - 1; victim.stopFrac = U.r(0.05, 0.95); W.log(`Toque! ${W.carName(victim)} abandona`, 'bad'); }
           else { victim.newTotal += U.r(3, 8); victim.box = victim.box || victim.tyre; W.log(`Toque entre ${W.carName(car)} e ${W.carName(ahead)}: asa dianteira danificada`, victim.me ? 'me bad' : 'bad'); victim.damage = true; }
         }
         j--; passes++;

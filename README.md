@@ -83,3 +83,11 @@ Cenário 3D (`js/themes.js`): cada circuito tem horário (dia, nublado, entardec
 Carros e "física" no 3D: os carros são modelados no estilo do regulamento de 2026 (3,4 m entre eixos, 1,9 m de largura, rodas de 18"), com carroceria esculpida, asas de vários elementos, halo, suspensão, assoalho e difusor. As pinturas são inspiradas nas das equipes reais (cores e padrões, sem marcas de patrocinadores); a T-cam é preta no primeiro carro e amarela no segundo, como na F1. Cada carro segue a trajetória ideal da curva, sai do vácuo para o lado ao se aproximar de outro e nunca ocupa o mesmo espaço: se não couber lado a lado, fica atrás. A carroceria inclina nas curvas e abaixa o bico nas freadas. O safety car é um GT de rua: fica estacionado no fim do pit lane, entra na pista quando é acionado, segura o pelotão com as luzes piscando (aparece também no mapa 2D) e volta aos boxes quando a corrida é relançada. As pinturas seguem as de 2026 (por exemplo, o Cadillac é preto do lado direito e branco do esquerdo), com o número de cada piloto no bico e na capa do motor; o campeão da temporada anterior usa o 1.
 
 Tela cheia: o botão "⛶ Tela cheia" da transmissão ocupa a janela inteira (e o monitor, quando o navegador permite); Esc sai.
+
+
+## Visual e transmissão (versão atual)
+
+- Interface com a paleta da F1 (grafite, branco e o vermelho da categoria) e a fonte Titillium Web.
+- Tela inicial e visão geral com a foto 3D do carro da equipe, renderizada em estúdio.
+- Classificação ao vivo: Q1, Q2 e Q3 com relógio da sessão, voltas de saída, voltas rápidas e de desaceleração, setores coloridos (roxo, verde, amarelo), zona de eliminação e as mesmas câmeras da corrida. Dá para continuar simulando rápido.
+- 3D: céu com sol, nuvens ou estrelas; reflexos do ambiente na pintura (com verniz), carbono e metal; brilho das luzes e antisserrilhado; asfalto com borracha na trajetória; zebras em relevo; barreiras Tecpro; postes do alambrado. O botão "Gráficos" alterna entre alta e leve (para computadores mais simples).

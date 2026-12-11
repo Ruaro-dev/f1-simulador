@@ -55,7 +55,8 @@ UI.title = function () {
     <div class="hero"><div class="kicker">Temporada ${DATA.RULES.startSeason} · grid real</div><h1>Paddock<span>Manager</span></h1>
     <p>Você é o chefe de equipe. Sem botão de “+1 de aerodinâmica”: cada atualização sai do túnel com uma estimativa que pode não se confirmar na pista, o tempo de túnel é racionado pela classificação, o teto de gastos limita cada peça fabricada e o domingo se decide em pneus, paradas e safety cars.</p>
     <p class="small muted">Equipes, pilotos e motores são os do grid de 2027. Avaliações, orçamentos e desempenho dos carros são estimativas do jogo.</p>
-    ${G.hasSave() ? `<div class="row">${h.btn('continue', 'Continuar carreira', 'primary')} ${h.btn('wipe', 'Apagar save', 'ghost')}</div>` : ''}</div>
+    ${G.hasSave() ? `<div class="row">${h.btn('continue', 'Continuar carreira', 'primary')} ${h.btn('wipe', 'Apagar save', 'ghost')}</div>` : ''}
+    ${UI.carShot(sel === 'custom' ? 'cus' : sel, sel === 'custom' ? cu.color : t.color, sel === 'custom' ? 99 : O3.carNumber((DATA.DRIVERS.find((d) => d[2] === sel) || ['x'])[0]), 'hero')}</div>
     <div class="pick"><h3>Escolha sua equipe</h3><div class="teams">${DATA.TEAMS.map((x) => `<button class="tcard ${x.id === sel ? 'on' : ''}" data-act="pickTeam" data-id="${x.id}" style="--tc:${x.color}"><b>${x.name}</b><span>${U.ord(x.expect)} em 2026 · motor ${DATA.PU[x.pu].name}${x.works ? ' (fábrica)' : ''}</span><em>${tag(x.expect)}</em></button>`).join('')}
       <button class="tcard new ${sel === 'custom' ? 'on' : ''}" data-act="pickTeam" data-id="custom" style="--tc:${cu.color}"><b>+ Criar equipe</b><span>Nova inscrição, 12ª do grid</span><em>Do zero</em></button></div>
     ${info}
@@ -129,12 +130,26 @@ UI.warnings = function () {
   return out;
 };
 
+
+// foto 3D do carro (estúdio); enquanto carrega, mostra um espaço reservado
+UI.carShot = function (teamId, color, number, cls = '') {
+  const key = [teamId, color, number, O3.quality].join('|');
+  if (O3._shots && O3._shots[key]) return `<img class="carshot ${cls}" src="${O3._shots[key]}" alt="Carro da equipe">`;
+  if (!UI._shotP || UI._shotP !== key) { UI._shotP = key; O3.studio(teamId, color, number).then(() => { UI._shotP = null; UI.render(); }).catch(() => { UI._shotP = null; }); }
+  return `<div class="carshot ph ${cls}"><span>Preparando o carro…</span></div>`;
+};
+
 UI.home = function () {
   const me = G.me(); const r = G.nextRace(); const st = G.standings();
   const warns = UI.warnings();
   const drs = G.myDrivers();
   const atr = G.atrWeekly();
-  return `<div class="grid g3">
+  const weeksTo = r ? r.week - S.week : 0;
+  const hero = `<section class="hhero" style="--tc:${me.color}"><div class="hh-txt"><div class="kicker">Temporada ${S.season} · semana ${S.week}</div><h1>${U.esc(me.name)}</h1>
+    <div class="hh-kpi"><div><b>${U.ord(G.teamPos(me.id))}</b><small>construtores</small></div><div><b>${me.points}</b><small>pontos</small></div><div><b>${r ? U.esc(r.name) : '—'}</b><small>${r ? (weeksTo > 0 ? `próximo GP em ${weeksTo} sem.` : 'GP desta semana') : 'temporada encerrada'}</small></div></div>
+    <p class="hh-drv">${drs.map((d) => `<span><i>${O3.carNumber(d.name)}</i>${U.esc(d.name)}</span>`).join('')}</p></div>
+    ${UI.carShot(me.id, me.color, drs[0] ? O3.carNumber(drs[0].name) : 1, 'home')}</section>`;
+  return `${hero}<div class="grid g3">
     ${h.card('Prioridades', warns.length ? `<ul class="warns">${warns.map(([c, t, tab]) => `<li class="${c}" data-act="tab" data-tab="${tab}">${t}</li>`).join('')}</ul>` : '<p class="muted">Nada urgente. Bom momento para planejar o próximo pacote.</p>', 'span2')}
     ${h.card('Próxima etapa', r ? `<div class="big">${r.name}</div><p class="muted">${r.circuit} · ${r.laps} voltas · ${r.km} km · ${r.comps}</p><div class="mapsm">${UI.trackSvg(r.id)}</div>${UI.trackProfile(r)}` : '<p>Temporada encerrada.</p>')}
     ${h.card('Sua equipe', `<div class="stats">${h.stat('Meta da diretoria', U.ord(me.expect))}${h.stat('ATR', U.pct(me.atr), `${atr.wt.toFixed(1)} corridas de túnel/sem`)}${h.stat('Correlação estimada', S.my.corrEst.toFixed(2), 'fator túnel→pista')}${h.stat('Projetos', S.my.projects.length, `máx. ${G.maxConcurrent()} simultâneos`)}</div>

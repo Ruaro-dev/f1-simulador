@@ -5,14 +5,15 @@ UI.weekend = function () {
   const wk = S.wk; const tr = W.track();
   const steps = [['prep', 'Preparação'], ['fp', 'Treinos livres'], ['setup', 'Acerto'], ['quali', 'Classificação'], ['strategy', 'Estratégia'], ['race', 'Corrida']];
   const cur = wk.phase;
-  const idx = steps.findIndex((s) => s[0] === cur);
+  const idx = steps.findIndex((s) => s[0] === (Q.live ? 'quali' : cur));
   const head = `<div class="wkhead"><div><div class="kicker">Etapa ${wk.trackIdx + 1} de ${S.calendar.length}</div><h2>GP · ${tr.name}</h2><span class="muted">${tr.circuit} · ${tr.laps} voltas · ${tr.km} km · pneus ${tr.comps} · ${wk.weather.temp}°C</span></div>
     <ol class="steps">${steps.map((s, i) => `<li class="${i < idx ? 'done' : i === idx ? 'on' : ''}">${s[1]}</li>`).join('')}</ol></div>`;
   let body = '';
-  if (cur === 'prep') body = W_UI.prep();
+  if (Q.live) body = Q.view();
+  else if (cur === 'prep') body = W_UI.prep();
   else if (cur === 'fp') body = W_UI.fp();
   else if (cur === 'setup') body = W_UI.setup();
-  else if (cur === 'quali') body = W_UI.quali();
+  else if (cur === 'quali' && !Q.live) body = W_UI.quali();
   else if (cur === 'strategy') body = W_UI.strategy();
   else if (cur === 'race') body = wk.race.finished && W_UI.postReady ? W_UI.post() : W_UI.race();
   return head + body;
@@ -127,7 +128,7 @@ W_UI.quali = function () {
     const best = res[0].t;
     return h.card(names[i], `<table class="tbl small">${res.map((r, j) => `<tr class="${r.team === S.myTeam ? 'me' : ''} ${j === cut ? 'cut' : ''}"><td>${j + 1}</td><td>${h.drv(G.driver(r.id))}</td><td class="r">${r.t === Infinity ? `<span class="bad">${r.note}</span>` : j ? U.gap(r.t - best) : U.lap(r.t)}</td></tr>`).join('')}</table>`);
   }).reverse().join('');
-  return `${W_UI.forecast()}<div class="grid g3">${controls}${h.card(names[seg], `<p class="small">${seg === 0 ? `${W.qKeep(1) + 6} carros, 6 eliminados.` : seg === 1 ? `${W.qKeep(1)} carros, ${W.qKeep(1) - 10} eliminados.` : 'Os 10 mais rápidos disputam a pole.'}${wk.weather.wet[3] ? ' <b class="warn">Classificação com pista molhada.</b>' : ''}</p>${h.btn('runQ', 'Rodar ' + names[seg] + ' ›', 'primary')}`)}</div><div class="grid g3">${tables}</div>`;
+  return `${W_UI.forecast()}<div class="grid g3">${controls}${h.card(names[seg], `<p class="small">${seg === 0 ? `${W.qKeep(1) + 6} carros, 6 eliminados.` : seg === 1 ? `${W.qKeep(1)} carros, ${W.qKeep(1) - 10} eliminados.` : 'Os 10 mais rápidos disputam a pole.'}${wk.weather.wet[3] ? ' <b class="warn">Classificação com pista molhada.</b>' : ''}</p><div class="row">${h.btn('watchQ', 'Assistir ' + names[seg] + ' ao vivo ›', 'primary')}${h.btn('runQ', 'Simular rápido')}</div>`)}</div><div class="grid g3">${tables}</div>`;
 };
 W_UI.qRuns = (ds) => { S.wk.qChoice[+ds.seat][S.wk.qualiSeg] = +ds.n; };
 W_UI.runQ = () => { W.runQualiSeg(); };
@@ -207,6 +208,7 @@ W_UI.carFrac = function (c, T, R) {
   c._inPit = false;
   if (R.lap === 0 || !c.last) return 1 - (c.grid - 1) * 0.0017 - 0.002; // no grid
   if (c.dnf) {
+    if (c.stopFrac === undefined) c.stopFrac = 0.5;
     const u = (T - c.total) / c.last;
     if (R.lap - c.laps > 1) return c.stopFrac;
     return u < 0 ? 1 + u : Math.min(u, c.stopFrac);
@@ -290,7 +292,7 @@ W_UI.drawCars = function (now) {
   }
 };
 W_UI.frame = function (now) {
-  try { W_UI.tick(now); W_UI.drawCars(now); } catch (e) { console.error(e); }
+  try { if (Q.live) Q.frame(now); else { W_UI.tick(now); W_UI.drawCars(now); } } catch (e) { console.error(e); }
   requestAnimationFrame(W_UI.frame);
 };
 requestAnimationFrame(W_UI.frame);
@@ -353,7 +355,7 @@ W_UI.race = function () {
     <div class="rhead"><div id="r-head" class="rh">${sn.head}</div>
       <div class="seg speed" title="Velocidade da transmissão em relação ao tempo real">${W_UI.SPEEDS.map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}<button data-act="toEnd">Fim ⏭</button></div></div>
     <div class="rgrid2">
-      <div class="mapcard big"><div class="maptop">${view}${camBtns}<button class="fsbtn" data-act="fullscreen" title="${W_UI.full ? 'Sair da tela cheia (Esc)' : 'Tela cheia'}">${W_UI.full ? '✕ Sair' : '⛶ Tela cheia'}</button></div>
+      <div class="mapcard big"><div class="maptop">${view}${camBtns}<button class="fsbtn gfx" data-act="gfx" title="Qualidade gráfica do 3D">Gráficos: ${O3.quality === 'alta' ? 'alta' : 'leve'}</button><button class="fsbtn" data-act="fullscreen" title="${W_UI.full ? 'Sair da tela cheia (Esc)' : 'Tela cheia'}">${W_UI.full ? '✕ Sair' : '⛶ Tela cheia'}</button></div>
         <div class="mapwrap ${O3.mode !== '2d' ? 'is3d' : ''}">${O3.mode !== '2d' ? `<div id="o3wrap" class="o3">${O3.loading ? '<p class="o3msg">Carregando 3D…</p>' : ''}</div><div id="o3hud" class="hud"></div>` : ''}${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' + (O3.mode !== '2d' ? ' mini' : '') })}
           <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
           <div class="tick" id="r-tick">${sn.tick}</div></div>
@@ -366,6 +368,7 @@ W_UI.race = function () {
 };
 
 W_UI.speed = (ds) => { UI.speed = +ds.v; };
+W_UI.gfx = () => { O3.setQuality(O3.quality === 'alta' ? 'leve' : 'alta'); };
 // tela cheia: a transmissão ocupa a janela toda (e o monitor, quando o navegador deixa)
 W_UI.fullscreen = () => {
   W_UI.full = !W_UI.full; O3._w = 0;
@@ -378,7 +381,7 @@ document.addEventListener('fullscreenchange', () => { if (!document.fullscreenEl
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && W_UI.full) { W_UI.full = false; O3._w = 0; UI.render(); } });
 W_UI.view3d = (ds) => { O3.setMode(ds.v); W_UI.vb = null; };
 W_UI.toEnd = () => { const R = S.wk.race; while (!R.finished) W.raceLap(); W_UI.postReady = true; };
-W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; W_UI.snap = W_UI.parts(); };
+W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; if (!Q.live) W_UI.snap = W_UI.parts(); };
 W_UI.mode = (ds) => { S.wk.race.cars.find((c) => c.id === ds.id).mode = ds.v; };
 W_UI.box = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.box = ds.v || null; };
 W_UI.chg.auto = (val, el) => { S.wk.race.cars.find((c) => c.id === el.dataset.id).auto = el.checked; };
