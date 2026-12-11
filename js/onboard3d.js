@@ -51,7 +51,12 @@ O3.profile = function (tid) {
   for (let i = 0; i < N; i++) { tau[i] = t; t += ds / v[i]; }
   tau[N] = t;
   for (let i = 0; i <= N; i++) tau[i] /= t;
-  return (O3._prof[tid] = { N, v, tau, lapTime: t, len: tr.km * 1000 });
+  // entrada dos boxes: início do trecho reto antes da linha (entre 150 e 400 m antes)
+  let back = 0; const maxB = Math.round(400 / ds), minB = Math.round(150 / ds);
+  while (back < maxB && Math.abs(kap[(N - back - 1) % N]) < 1 / 300) back++;
+  back = Math.max(back, minB);
+  const pitInD = 1 - back / N, pitInT = tau[N - back];
+  return (O3._prof[tid] = { N, v, tau, lapTime: t, len: tr.km * 1000, pitInD, pitInT });
 };
 // fração de tempo da volta → fração de distância
 O3.toDist = function (prof, f) {
@@ -271,17 +276,35 @@ O3.build = function (tid) {
   // escape e muros
   const runoff = street ? 2.6 : 11;
   const wd = W2 + runoff;
-  const runMat = street ? lam({ map: tex.runoff, side: T.DoubleSide }) : lam({ color: 0x6b6e74, side: T.DoubleSide });
-  if (street) { ribbon(W2, wd, 0.015, 0.015, runMat, 8); ribbon(-wd, -W2, 0.015, 0.015, runMat, 8); }
-  else { // faixa de asfalto de escape nas curvas, grama no resto
-    ribbon(W2 + 1.5, (i) => (isCorner(i) ? wd : W2 + 1.6), 0.015, 0.015, runMat, 8);
-    ribbon((i) => (isCorner(i) ? -wd : -W2 - 1.6), -W2 - 1.5, 0.015, 0.015, runMat, 8);
-  }
   const wallMat = lam({ map: tex.wall, side: T.DoubleSide });
-  ribbon(wd, wd, 0, 1.15, wallMat, 60); ribbon(-wd, -wd, 1.15, 0, wallMat, 60);
+  // muro de cada lado recua onde outro trecho da pista passa perto (ex.: curvas que voltam sobre si)
+  const near = (j, span) => (i) => { let dd = Math.abs(i - j); dd = Math.min(dd, N - dd); return dd < span; };
+  const spanS = Math.ceil((wd * 3 + 25) / ds3);
+  const allow = { 1: new Float32Array(N), '-1': new Float32Array(N) };
+  for (const sd of [1, -1]) {
+    const arr = allow[sd];
+    for (let j = 0; j < N; j++) {
+      let l = wd; const skip = near(j, spanS);
+      while (l > W2 + 1.8) { const q = at(j / N, sd * l); if (clearance(q.x, q.z, skip) >= W2 + 3) break; l -= 1.2; }
+      arr[j] = Math.max(W2 + 1.8, l);
+    }
+    // erosão + suavização para o muro não ficar serrilhado
+    const tmp = Float32Array.from(arr); const ew = Math.ceil(12 / ds3);
+    for (let j = 0; j < N; j++) { let m = 1e9; for (let d = -ew; d <= ew; d++) m = Math.min(m, tmp[(j + d + N) % N]); arr[j] = m; }
+    const tmp2 = Float32Array.from(arr); const sw = Math.ceil(8 / ds3);
+    for (let j = 0; j < N; j++) { let a = 0; for (let d = -sw; d <= sw; d++) a += tmp2[(j + d + N) % N]; arr[j] = a / (2 * sw + 1); }
+  }
+  const wallP = (j) => allow[1][j], wallN = (j) => -allow[-1][j];
+  ribbon(wallP, wallP, 0, 1.15, wallMat, 60); ribbon(wallN, wallN, 1.15, 0, wallMat, 60);
+  const runMat = street ? lam({ map: tex.runoff, side: T.DoubleSide }) : lam({ color: 0x6b6e74, side: T.DoubleSide });
+  if (street) { ribbon(W2, wallP, 0.015, 0.015, runMat, 8); ribbon(wallN, -W2, 0.015, 0.015, runMat, 8); }
+  else { // faixa de asfalto de escape nas curvas, grama no resto
+    ribbon(W2 + 1.5, (i) => (isCorner(i) ? wallP(i) : W2 + 1.6), 0.015, 0.015, runMat, 8);
+    ribbon((i) => (isCorner(i) ? wallN(i) : -W2 - 1.6), -W2 - 1.5, 0.015, 0.015, runMat, 8);
+  }
   const fenceMat = new T.MeshBasicMaterial({ map: tex.fence, transparent: true, side: T.DoubleSide, depthWrite: false });
   tex.fence.repeat.set(1, 1);
-  ribbon(wd + 0.3, wd + 0.3, 1.15, 4.2, fenceMat, 3, 0, 1, { shadow: false }); ribbon(-wd - 0.3, -wd - 0.3, 4.2, 1.15, fenceMat, 3, 0, 1, { shadow: false });
+  ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) + 0.3, 1.15, 4.2, fenceMat, 3, 0, 1, { shadow: false }); ribbon((j) => wallN(j) - 0.3, (j) => wallN(j) - 0.3, 4.2, 1.15, fenceMat, 3, 0, 1, { shadow: false });
   // chão
   let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9; P.forEach(([x, z]) => { mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mnz = Math.min(mnz, z); mxz = Math.max(mxz, z); });
   const size = Math.max(mxx - mnx, mxz - mnz) + 1600;
@@ -291,18 +314,16 @@ O3.build = function (tid) {
   ground.rotation.x = -Math.PI / 2; ground.position.set((mnx + mxx) / 2, 0, (mnz + mxz) / 2); ground.receiveShadow = true; scene.add(ground);
 
   // pit lane: escolhe o lado da reta principal que não invade outro trecho
-  const pitIn = O3.toDist(prof, 0.955), pitOut = O3.toDist(prof, 0.035);
-  const span = (pitOut + 1 - pitIn) % 1;
+  // pit lane no trecho reto antes da linha de chegada; o carro sai dos boxes na linha
+  const pitIn = prof.pitInD;
+  const span = 1 - pitIn;
   const nearStart = (i) => { const d = i / N; return ((d - pitIn + 1) % 1) < span + 0.03 || ((pitIn - d + 1) % 1) < 0.03; };
   let side = 1, best = 1e9;
   for (const sd of [1, -1]) { let bad = 0; for (let q = 0; q <= 20; q++) { const p = at(pitIn + span * q / 20, sd * (wd + 14)); if (clearance(p.x, p.z, nearStart) < 20) bad++; } if (bad < best) { best = bad; side = sd; } }
   const pitLat = side * (wd + 10);
   const asphaltMat = lam({ map: tex.asphalt, side: T.DoubleSide });
-  ribbon(pitLat - 4, pitLat + 4, 0.02, 0.02, asphaltMat, 14, pitIn, pitIn + span);
-  // ligações de entrada e saída da pit lane
-  const pitBlend = (j) => { const d = j / N; const a = ((d - pitIn + 1) % 1) / span; const ramp = Math.min(1, a / 0.12, (1 - a) / 0.12); return pitLat * Math.max(0, Math.min(1, ramp)); };
-  ribbon((j) => pitBlend(j) - 4 * side, (j) => pitBlend(j) + 4 * side, 0.018, 0.018, asphaltMat, 14, pitIn, pitIn + span * 0.13);
-  ribbon((j) => pitBlend(j) - 4 * side, (j) => pitBlend(j) + 4 * side, 0.018, 0.018, asphaltMat, 14, pitIn + span * 0.87, pitIn + span);
+  const pitBlend = (j) => { const d = j / N; const a = ((d - pitIn + 1) % 1) / span; const ramp = Math.min(1, a / 0.15, (1 - a) / 0.15); return pitLat * Math.max(0, Math.min(1, ramp)); };
+  ribbon((j) => pitBlend(j) - 4 * side, (j) => pitBlend(j) + 4 * side, 0.018, 0.018, asphaltMat, 14, pitIn, 1);
   // muro dos boxes
   ribbon(side * (wd + 0.2), side * (wd + 0.2), 0, 1.15, wallMat, 60, pitIn + span * 0.15, pitIn + span * 0.85);
   // garagens e prédio dos boxes
@@ -368,7 +389,7 @@ O3.build = function (tid) {
     ps.set(p.x, (night ? 22 : 4.8) * sc.y, p.z); mtx.compose(ps, q, sc); crown.setMatrixAt(placed, mtx); placed++;
   }
   trunk.count = crown.count = placed; trunk.castShadow = crown.castShadow = !night; scene.add(trunk, crown);
-  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, tv, tex };
+  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, tv, tex };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null;
   O3.ready = true;
 };
@@ -512,9 +533,9 @@ O3.frame = function (dists, focusId) {
   const live = R.cars.map((c) => ({ c, d: dists[c.id], pit: c._inPit })).filter((o) => o.d !== undefined);
   for (const o of live) {
     if (o.pit) {
-      const k = o.c._pitK || 0; const box = 0.55;
-      const prog = k < 0.47 ? box * k / 0.47 : k < 0.6 ? box : box + (1 - box) * (k - 0.6) / 0.4;
-      o.d = pitIn + pitSpan * prog; o.pitLat = pitLat * Math.min(1, prog / 0.12, (1 - prog) / 0.12);
+      const k = o.c._pitK || 0; const box = 0.6;
+      const prog = k < 0.55 ? box * k / 0.55 : k < 0.66 ? box : box + (1 - box) * (k - 0.66) / 0.34;
+      o.d = pitIn + pitSpan * prog; o.pitLat = pitLat * Math.max(0, Math.min(1, prog / 0.15, (1 - prog) / 0.15));
     }
   }
   const onTrack = live.filter((o) => !o.pit).sort((a, b) => b.d - a.d);
@@ -528,7 +549,7 @@ O3.frame = function (dists, focusId) {
     let target = LANES[kk % 5] * laneW;
     if (R.lap === 0) target = (o.c.grid % 2 ? -1.8 : 1.8); // grid escalonado
     const cur = O3.lat[o.c.id];
-    O3.lat[o.c.id] = cur === undefined || R.lap === 0 ? target : cur + (target - cur) * ease(1.6);
+    O3.lat[o.c.id] = cur === undefined || R.lap === 0 ? target : cur + (target - cur) * ease(Math.min(40, 1.1 * Math.max(2, UI.speed || 0)));
   }
   for (const o of live) if (o.pit) O3.lat[o.c.id] = o.pitLat;
   // carros
@@ -581,7 +602,7 @@ O3.frame = function (dists, focusId) {
       camera.rotateY(-(car.userData.steer || 0) * 0.45); camera.rotateX(-0.11); camera.fov = 72;
       // volante e luzes
       const rig = O3.cock.rig; rig.spinW.rotation.z = -(car.userData.steer || 0) * 2.4;
-      const kmh = focus.pit ? 80 * (focus.c._pitK > 0.47 && focus.c._pitK < 0.6 ? 0 : 1) : Math.round(v * 3.6);
+      const kmh = focus.pit ? 80 * (focus.c._pitK > 0.55 && focus.c._pitK < 0.66 ? 0 : 1) : Math.round(v * 3.6);
       const gears = [0, 95, 130, 165, 200, 235, 268, 300, 999]; let gear = 1; while (gear < 8 && kmh > gears[gear]) gear++;
       const rpm = U.clamp((kmh - gears[gear - 1]) / (gears[gear] - gears[gear - 1]), 0, 1);
       const lit = Math.round(rpm * 15);
@@ -606,13 +627,15 @@ O3.frame = function (dists, focusId) {
         const yaw = car.rotation.y;
         if (O3.chaseYaw === undefined || O3.chaseFor !== focusId) { O3.chaseYaw = yaw; O3.chaseFor = focusId; }
         let dy = yaw - O3.chaseYaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
-        O3.chaseYaw += dy * ease(5);
+        O3.chaseYaw += dy * ease(Math.min(60, 2.4 * Math.max(2, UI.speed || 0))); // atraso medido em tempo de corrida
         const dist = 7.2, sy = Math.sin(O3.chaseYaw), cy = Math.cos(O3.chaseYaw);
         let cx = car.position.x + sy * dist, cz = car.position.z + cy * dist;
         // mantém a câmera dentro do corredor da pista (entre os muros)
         const ref = at(focus.d - dist / L); const nx = -ref.tz, nz = ref.tx;
-        const lat = (cx - ref.x) * nx + (cz - ref.z) * nz; const lim = O3.r.wallIn - 1.2;
-        if (Math.abs(lat) > lim) { const fix = Math.sign(lat) * lim - lat; cx += nx * fix; cz += nz * fix; }
+        const lat = (cx - ref.x) * nx + (cz - ref.z) * nz;
+        const jr = Math.floor((((focus.d - dist / L) % 1 + 1) % 1) * O3.r.N) % O3.r.N;
+        const lim = Math.min(O3.r.wallIn, O3.r.allow[lat >= 0 ? 1 : -1][jr]) - 1.6; // muro real naquele trecho
+        if (!focus.pit && Math.abs(lat) > lim) { const fix = Math.sign(lat) * lim - lat; cx += nx * fix; cz += nz * fix; }
         camera.position.set(cx, 2.9, cz);
         camera.lookAt(car.position.x - sy * 7, 1.0, car.position.z - cy * 7); camera.fov = 64;
       } else if (mode === 'tv') {
@@ -637,7 +660,7 @@ O3.frame = function (dists, focusId) {
     const alive = R.order.map((id) => R.cars.find((x) => x.id === id));
     const pos = alive.indexOf(c) + 1; const ahead = alive[pos - 2], behind = alive[pos];
     const v = O3.speedAt(prof, focus.d) * (c.last && R.lap > 0 ? prof.lapTime / c.last : 0);
-    const kmh = c.dnf ? 0 : focus.pit ? (c._pitK > 0.47 && c._pitK < 0.6 ? 0 : 80) : Math.round(v * 3.6);
+    const kmh = c.dnf ? 0 : focus.pit ? (c._pitK > 0.55 && c._pitK < 0.66 ? 0 : 80) : Math.round(v * 3.6);
     const d = G.driver(c.id);
     hud.innerHTML = `<div class="hud-l"><b style="border-color:${G.team(c.team).color}">P${pos}</b><span>${U.esc(d.name)}</span><small>${focus.pit ? '<span class="pitb">PIT</span>' : G.team(c.team).name}</small></div>
       <div class="hud-c"><b>${kmh}</b><small>km/h</small></div>

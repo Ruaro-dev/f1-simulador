@@ -211,13 +211,17 @@ W_UI.carFrac = function (c, T, R) {
     if (R.lap - c.laps > 1) return c.stopFrac;
     return u < 0 ? 1 + u : Math.min(u, c.stopFrac);
   }
-  const prev = c.prevTotal !== undefined ? c.prevTotal : c.total - c.last;
-  if (c.pitLap && c.pitAdd > 0 && T >= prev && T <= c.total) {
-    const L0 = Math.max(10, c.last - c.pitAdd); const e = T - prev; const entry = W_UI.PIT_IN * L0;
+  // volta (do histórico) que contém o instante mostrado
+  const rec = (c.hist || []).slice().reverse().find((h) => T >= h.p && T <= h.t);
+  if (rec && rec.pit && rec.pa > 0) {
+    // ritmo normal até a entrada dos boxes; dali até a linha, o carro está na pit lane (inclui o tempo parado)
+    const pin = O3.profile(W.track().id).pitInT;
+    const L0 = Math.max(10, rec.l - rec.pa); const e = T - rec.p; const entry = pin * L0;
     if (e < entry) return e / L0;
-    if (e < entry + c.pitAdd) { c._inPit = true; c._pitK = (e - entry) / c.pitAdd; return W_UI.PIT_IN; }
-    return Math.min(0.9999, (e - c.pitAdd) / L0);
+    c._inPit = true; c._pitK = U.clamp((e - entry) / Math.max(1, rec.l - entry), 0, 1);
+    return pin + (1 - pin) * c._pitK;
   }
+  if (rec) return (T - rec.p) / rec.l;
   const f = 1 + (T - c.total) / c.last;
   return ((f % 1) + 1) % 1;
 };

@@ -377,7 +377,7 @@ W.startRace = function (myPlans) {
     const startAge = isMe ? W.takeSet(seat, start, true) : (wk.qualiPos.indexOf(id) < 10 && start === 'S' ? 3 : 0);
     cars.push({
       id, team: team.id, seat, me: isMe, car, pu: team.pu, puKm, pace, grid: i + 1,
-      total: i * 0.22 + (i % 2) * 0.1, last: 0, best: Infinity, tyre: start, wear: 0, age: startAge, wearInit: startAge, stops: 0, used: [start],
+      total: i * 0.3 + (i % 2) * 0.12, /* grid a ~8 m entre posições */ last: 0, best: Infinity, tyre: start, wear: 0, age: startAge, wearInit: startAge, stops: 0, used: [start],
       mode: 'norm', plan, auto: true, box: null, dnf: null, laps: 0, pitLap: false, dirty: false, history: [], clean: [], swapReq: false,
       lifeCache: {},
     });
@@ -491,6 +491,8 @@ W.raceLap = function () {
   const leaderNew = alive.length ? alive[0].newTotal : 0;
   alive.forEach((c, i) => {
     c.prevTotal = c.total; c.last = c.newTotal - c.total; c.total = c.newTotal; c.laps = lap;
+    // histórico curto das voltas, para a transmissão mostrar cada carro na volta certa
+    c.hist = (c.hist || []).slice(-2); c.hist.push({ p: c.prevTotal, t: c.total, l: c.last, pit: !!c.pitLap, pa: c.pitAdd || 0 });
     if (!c.pitLap && !scType && lap > 1 && c.last < c.best) c.best = c.last;
     if (!c.pitLap && !scType && lap > 1 && !c.dirty) c.clean.push(c.last);
     c.history.push(i + 1);
