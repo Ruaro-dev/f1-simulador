@@ -68,6 +68,30 @@ O3.toDist = function (prof, f) {
 O3.speedAt = (prof, d) => prof.v[Math.floor((((d % 1) + 1) % 1) * prof.N) % prof.N];
 
 // ---------- Carregamento ----------
+
+// Estado do safety car (compartilhado entre o mapa 2D e o 3D). Tempo em segundos de corrida.
+O3.sc = { phase: 'park', d: 0, gap: 150, k: 0 };
+O3.scUpdate = function (dists, prof, R, dtSim) {
+  const st = O3.sc; const L = prof.L || (W.track().km * 1000); const wrap = (x) => ((x % 1) + 1) % 1;
+  const lead = R.order.map((id) => R.cars.find((c) => c.id === id)).find((c) => c && !c.dnf && !c._inPit) || R.cars[0];
+  if (R.lap === 0) { st.phase = 'park'; return st; }
+  const ld = dists[lead.id]; if (ld === undefined) return st;
+  const deployed = !!(R.sc && R.sc.type === 'SC') && !R.finished;
+  const pitIn = prof.pitInD, span = 1 - prof.pitInD;
+  if (deployed && (st.phase === 'park' || st.phase === 'pit')) { st.phase = 'out'; st.gap = 160; st.d = wrap(ld + st.gap / L); }
+  if (st.phase === 'out') {
+    if (!deployed) st.phase = 'in';
+    st.gap += (60 - st.gap) * (1 - Math.exp(-0.12 * dtSim)); st.d = wrap(ld + st.gap / L);
+  } else if (st.phase === 'in') { // apaga as luzes, abre distância e entra no pit lane na próxima passagem
+    const before = st.d; st.gap += 22 * dtSim; const nd = wrap(ld + st.gap / L);
+    if (wrap(nd - pitIn) < wrap(before - pitIn) && wrap(before - pitIn) > 0.5) { st.phase = 'pit'; st.k = 0; st.d = pitIn; } else st.d = nd;
+  } else if (st.phase === 'pit') {
+    st.k += (20 * dtSim) / Math.max(50, span * L); st.d = pitIn + span * Math.min(0.93, st.k);
+    if (st.k >= 0.93) st.phase = 'park';
+  }
+  return st;
+};
+
 O3.load = function () {
   if (window.THREE) return Promise.resolve();
   if (O3._loadP) return O3._loadP;
@@ -208,7 +232,7 @@ O3.build = function (tid) {
   const night = th.time === 'night', dusk = th.time === 'dusk', overcast = th.time === 'overcast';
   const street = O3.STREET.includes(tid);
   let renderer;
-  try { renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' }); } catch (e) { O3.failed = true; O3.mode = '2d'; UI.flash('Seu navegador não liberou WebGL para o 3D.', 'warn'); return; }
+  try { renderer = new T.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', logarithmicDepthBuffer: true }); /* evita o pisca-pisca entre asfalto, zebra e escape ao longe */ } catch (e) { O3.failed = true; O3.mode = '2d'; UI.flash('Seu navegador não liberou WebGL para o 3D.', 'warn'); return; }
   renderer.setPixelRatio(Math.min(1.75, window.devicePixelRatio || 1));
   renderer.outputEncoding = T.sRGBEncoding; renderer.toneMapping = T.ACESFilmicToneMapping; renderer.toneMappingExposure = night ? 1.15 : dusk ? 1.05 : 1.0;
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
@@ -244,14 +268,29 @@ O3.build = function (tid) {
   // larguras reais (dados por satélite) quando existem; senão, largura típica
   const circ = DATA.CIRCUITS[tid]; const nV = circ.wl ? circ.wl.length : 0; const Wc = street ? 6.2 : 7.5;
   const wAt = (arr, j) => { const f = (j / N) * nV; const a = Math.floor(f) % nV, b = (a + 1) % nV, u = f - Math.floor(f); return arr[a] + (arr[b] - arr[a]) * u; };
-  const wsm = (arr) => { if (!nV) return null; const out = new Float32Array(N); for (let j = 0; j < N; j++) out[j] = U.clamp(wAt(arr, j), 3.6, 9.5); return out; };
+  const wsm = (arr) => { const out = new Float32Array(N); for (let j = 0; j < N; j++) out[j] = nV ? U.clamp(wAt(arr, j), 3.6, 9.5) : Wc; return out; };
   const WRa = wsm(circ.wr), WLa = wsm(circ.wl);
-  const wR = (j) => (WRa ? WRa[j] : Wc), wL = (j) => (WLa ? WLa[j] : Wc);
+  const wR = (j) => WRa[j], wL = (j) => WLa[j];
   const W2 = nV ? U.avg(circ.wl.concat(circ.wr)) : Wc;
+  // onde dois trechos da pista passam muito perto (ex.: Baku, Jeddah, Singapura), estreita o asfalto do lado
+  // que encosta no outro trecho, para as duas pistas nunca se sobreporem
+  { const cellW = 12, gw = new Map(); P.forEach(([x, z], i) => { const key = Math.floor(x / cellW) + ',' + Math.floor(z / cellW); if (!gw.has(key)) gw.set(key, []); gw.get(key).push(i); });
+    const span = Math.ceil(70 / ds3); const lim = { 1: new Float32Array(N).fill(99), '-1': new Float32Array(N).fill(99) };
+    for (let j = 0; j < N; j++) {
+      const [x, z] = P[j]; const gx = Math.floor(x / cellW), gz = Math.floor(z / cellW); let best = 1e9, bi = -1;
+      for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) for (const i of gw.get((gx + a) + ',' + (gz + b)) || []) {
+        let dd = Math.abs(i - j); dd = Math.min(dd, N - dd); if (dd < span) continue;
+        const d = Math.hypot(P[i][0] - x, P[i][1] - z); if (d < best) { best = d; bi = i; } }
+      if (bi < 0 || best > 26) continue;
+      const nx = -tang[j][1], nz = tang[j][0]; const sd = (P[bi][0] - x) * nx + (P[bi][1] - z) * nz > 0 ? 1 : -1;
+      lim[sd][j] = Math.max(2.6, best / 2 - 0.5);
+    }
+    for (const sd of [1, -1]) { const arr = sd > 0 ? WRa : WLa; const L0 = lim[sd]; const ew = Math.ceil(10 / ds3);
+      for (let j = 0; j < N; j++) { let m = 99; for (let d = -ew; d <= ew; d++) m = Math.min(m, L0[(j + d + N) % N]); arr[j] = Math.min(arr[j], m); } } }
   // trajetória ideal: por fora antes da curva, por dentro no ápice, por fora na saída
-  const line = new Float32Array(N);
+  const line = new Float32Array(N); const lineK = circ.src === 'telemetria' ? 0.3 : 1; // a telemetria já é a trajetória dos carros
   { const ks = O3.curvature(P, ds3, 22); const sh = Math.max(1, Math.round(45 / ds3));
-    for (let j = 0; j < N; j++) { const v = ks[j] - 0.5 * (ks[(j + sh) % N] + ks[(j - sh + N) % N]); const a = Math.tanh(v * 140); line[j] = a * ((a > 0 ? wR(j) : wL(j)) - 1.3); }
+    for (let j = 0; j < N; j++) { const v = ks[j] - 0.5 * (ks[(j + sh) % N] + ks[(j - sh + N) % N]); const a = Math.tanh(v * 140); line[j] = a * ((a > 0 ? wR(j) : wL(j)) - 1.3) * lineK; }
     const sw = Math.max(1, Math.round(15 / ds3));
     for (let pass = 0; pass < 2; pass++) { const t = Float32Array.from(line); for (let j = 0; j < N; j++) { let acc = 0; for (let d = -sw; d <= sw; d++) acc += t[(j + d + N) % N]; line[j] = acc / (2 * sw + 1); } } }
   const prof = O3.profile(tid);
@@ -650,34 +689,102 @@ O3.mat = function (key, make) { return O3._mats[key] || (O3._mats[key] = make())
 // Desenho da pintura de cada equipe: textura "desenrolada" da carroceria.
 // x da textura = comprimento do carro (bico -> traseira); y = volta em torno da seção (0 embaixo, 0,5 em cima, 1 embaixo de novo)
 O3.CAR_Z0 = -2.95; O3.CAR_Z1 = 2.45;
+// Pinturas inspiradas nas de 2026 (cores e desenho geral; sem marcas de patrocinadores).
+// P.band(z0, z1, a0, a1, cor): faixa entre z0 e z1 (m, bico -> traseira) e a0..a1 da volta (0 embaixo, 0,5 em cima),
+// espelhada nos dois lados; P.side('R'|'L', ...) pinta só um lado (o Cadillac é assimétrico).
+// part: 'body' (bico, cockpit, capa do motor) ou 'pod' (laterais)
 O3.LIVERY_ART = {
-  mer: (P) => { P.base('#c9cdd1'); P.grad(0.35, 1, 0, 0.5, '#c9cdd1', '#0d0f11'); P.band(-3, 3, 0, 0.17, '#0d0f11'); P.band(-0.5, 1.6, 0.27, 0.3, '#27f4d2'); P.band(-2.95, -2.6, 0, 0.5, '#0d0f11'); },
-  fer: (P) => { P.base('#d8001d'); P.band(-3, 3, 0, 0.16, '#16171a'); P.band(0.7, 0.95, 0.3, 0.5, '#f4f4f4'); P.band(-2.95, -2.75, 0.3, 0.5, '#ffd400'); },
-  rbr: (P) => { P.base('#1b2550'); P.band(-0.6, 1.4, 0.18, 0.3, '#d6001c'); P.band(-2.95, -2.6, 0, 0.5, '#ffd400'); P.band(0.2, 1.8, 0.42, 0.5, '#d6001c'); },
-  mcl: (P) => { P.base('#ff8000'); P.band(-3, 3, 0, 0.27, '#16181b'); P.band(-2.95, -2.5, 0.27, 0.5, '#16181b'); P.band(0.4, 2.4, 0.44, 0.5, '#16181b'); },
-  rb: (P) => { P.base('#f2f4f8'); P.grad(0.1, 1, 0, 0.5, '#f2f4f8', '#2b4bd6'); P.band(-3, 3, 0, 0.12, '#14171c'); P.band(-1.6, -0.6, 0.3, 0.36, '#d6001c'); },
-  alp: (P) => { P.base('#0a5ac8'); P.grad(0.25, 0.85, 0, 0.5, '#0a5ac8', '#ff87bc'); P.band(-3, 3, 0, 0.14, '#0c1526'); },
-  haa: (P) => { P.base('#eceeef'); P.band(-3, 3, 0, 0.24, '#16171a'); P.band(-0.4, 1.8, 0.24, 0.27, '#d71920'); P.band(-2.95, -2.7, 0.3, 0.5, '#d71920'); },
-  aud: (P) => { P.base('#b9bec4'); P.grad(0.3, 0.7, 0, 0.5, '#b9bec4', '#141518'); P.band(0.0, 0.45, 0.38, 0.5, '#ff2d00'); P.band(-2.95, -2.65, 0, 0.5, '#ff2d00'); },
-  wil: (P) => { P.base('#0d2c6c'); P.grad(0.45, 1, 0.25, 0.5, '#0d2c6c', '#64c4ff'); P.band(-3, 3, 0, 0.14, '#081a40'); },
-  amr: (P) => { P.base('#0b5e46'); P.band(-1.7, 2.3, 0.28, 0.31, '#cedc00'); P.band(-3, 3, 0, 0.14, '#07382a'); },
-  cad: (P) => { P.base('#16171a'); P.diag('#f2f2f2'); P.band(-2.95, -2.7, 0.3, 0.5, '#f2f2f2'); },
+  // Mercedes W17: prata na frente e sobre as laterais, preto na traseira, detalhes verde-água
+  mer: (P, part) => { P.base('#0f1113'); P.fade(-3, 0.35, 1.25, 0, 0.5, '#a9aeb4'); P.band(-3, 3, 0, 0.13, '#0f1113');
+    if (part === 'pod') { P.band(-0.7, 0.5, 0.12, 0.5, '#a9aeb4'); P.band(-0.7, 1.5, 0.12, 0.16, '#00d2be'); } else { P.band(0.3, 2.3, 0.44, 0.47, '#00d2be'); P.band(-2.95, -2.75, 0, 0.5, '#0f1113'); } },
+  // Ferrari SF-26: vermelho, branco ao redor do cockpit e da tomada de ar descendo pela capa do motor
+  fer: (P, part) => { P.base('#d0001c'); P.band(-3, 3, 0, 0.12, '#1a1a1c');
+    if (part === 'body') { P.band(-1.0, 2.35, 0.43, 0.5, '#f4f4f2'); P.band(-0.95, -0.7, 0.3, 0.5, '#f4f4f2'); P.band(-2.95, -2.8, 0.3, 0.5, '#f4f4f2'); }
+    else P.band(0.9, 1.5, 0.3, 0.5, '#f4f4f2'); },
+  // Red Bull RB22: azul brilhante (mais claro que antes), vermelho e amarelo
+  rbr: (P, part) => { P.base('#1e3b8f'); P.band(-3, 3, 0, 0.12, '#141e44');
+    if (part === 'pod') { P.para(-0.55, 0.9, 0.2, 0.36, 0.35, '#d6001c'); P.band(-0.6, -0.4, 0.38, 0.5, '#ffcc00'); }
+    else { P.band(-2.95, -2.65, 0, 0.5, '#ffcc00'); P.para(0.6, 2.0, 0.3, 0.42, 0.3, '#d6001c'); P.band(-2.6, -1.9, 0.47, 0.5, '#d6001c'); } },
+  // McLaren MCL40: papaia em cima (bordas do bico, metade das laterais, da tomada de ar às laterais), grafite embaixo
+  mcl: (P, part) => { P.base('#ff8000'); P.band(-3, 3, 0, 0.26, '#2a2c30');
+    if (part === 'body') { P.band(-2.6, -1.4, 0.46, 0.5, '#2a2c30'); P.band(0.9, 2.4, 0.45, 0.5, '#2a2c30'); } else P.band(-0.7, 1.6, 0, 0.3, '#2a2c30'); },
+  // Racing Bulls VCARB 03: branco com paralelogramos azul-metálico e carbono aparente
+  rb: (P, part) => { P.base('#f3f5f9'); P.band(-3, 3, 0, 0.12, '#17191d');
+    if (part === 'pod') { P.para(-0.6, 0.5, 0.16, 0.42, 0.5, '#2e4fd8'); P.para(0.55, 1.5, 0.16, 0.3, 0.5, '#17191d'); }
+    else { P.para(-2.5, -1.4, 0.3, 0.5, 0.4, '#2e4fd8'); P.para(0.3, 1.8, 0.32, 0.46, 0.4, '#2e4fd8'); P.band(1.8, 2.4, 0.2, 0.5, '#17191d'); } },
+  // Alpine A526: rosa e azul, com a ponta do bico e as laterais azuis
+  alp: (P, part) => { P.base('#ff87bc'); P.band(-3, 3, 0, 0.12, '#0c1526');
+    if (part === 'pod') { P.base('#0a5ac8'); P.band(-3, 3, 0, 0.12, '#0c1526'); P.band(0.7, 1.6, 0.3, 0.5, '#ff87bc'); }
+    else { P.band(-2.95, -2.5, 0, 0.5, '#0a5ac8'); P.band(-0.9, 0.3, 0.12, 0.32, '#0a5ac8'); P.fade(0.6, 1.4, 2.4, 0.12, 0.5, '#0a5ac8'); } },
+  // Haas VF-26: branco e preto com detalhes vermelhos
+  haa: (P, part) => { P.base('#eceeef'); P.band(-3, 3, 0, 0.24, '#151618');
+    if (part === 'pod') { P.para(-0.6, 1.4, 0.24, 0.3, 0.3, '#d71920'); } else { P.band(-2.95, -2.7, 0.3, 0.5, '#d71920'); P.band(0.3, 2.3, 0.46, 0.5, '#d71920'); } },
+  // Audi R26: titânio na frente até a tomada de ar, laterais vermelhas, carbono preto na traseira
+  aud: (P, part) => { P.base('#a9adb1'); P.band(-3, 3, 0, 0.12, '#141518');
+    if (part === 'pod') { P.base('#e2001a'); P.band(0.7, 3, 0, 0.5, '#141518'); P.para(0.3, 0.9, 0.12, 0.5, 0.5, '#141518'); }
+    else { P.band(0.15, 3, 0, 0.5, '#141518'); P.para(-0.1, 0.5, 0.25, 0.5, -0.4, '#e2001a'); } },
+  // Williams FW48: azul royal brilhante, em tons de azul
+  wil: (P, part) => { P.base('#1546b8'); P.band(-3, 3, 0, 0.13, '#0a1f55');
+    if (part === 'pod') { P.para(-0.4, 1.4, 0.18, 0.28, 0.4, '#00a3e0'); } else { P.fade(0.4, 1.2, 2.4, 0.3, 0.5, '#0a2a78'); P.band(-2.95, -2.75, 0.3, 0.5, '#00a3e0'); } },
+  // Aston Martin AMR26: verde britânico com uma faixa larga verde-limão
+  amr: (P, part) => { P.base('#0a4d3a'); P.band(-3, 3, 0, 0.13, '#062e23');
+    if (part === 'pod') { P.band(-0.7, 1.6, 0.27, 0.34, '#cedc00'); } else { P.band(-2.95, 2.3, 0.33, 0.37, '#cedc00'); P.band(-2.95, -2.75, 0.3, 0.5, '#cedc00'); } },
+  // Cadillac: lado esquerdo branco-acinzentado, lado direito preto; esfumado branco no fim da lateral e da capa do lado preto
+  cad: (P, part) => {
+    P.side('R', -3, 3, 0, 0.5, '#121315'); P.side('L', -3, 3, 0.5, 1, '#e8e9eb');
+    P.sideFade('R', 0.7, 1.5, 2.4, 0.15, 0.5, '#dadcde'); P.chevrons('R', '#1d1f22'); P.chevrons('L', '#d6d8db');
+  },
 };
-O3.liveryTex = function (teamId, color, second) {
-  const T = THREE; const W2 = 512, H2 = 256; const Z0 = O3.CAR_Z0, Z1 = O3.CAR_Z1; const zx = (z) => ((z - Z0) / (Z1 - Z0)) * W2;
+// cores das asas, placas laterais e halo de cada equipe: [principal dianteiro, flap 1, flap 2, placa dianteira, asa traseira, flap traseiro, placa traseira, halo]
+O3.KIT = {
+  mer: ['#16181b', '#0f1113', '#00d2be', '#16181b', '#16181b', '#0f1113', '#0f1113', '#16181b'],
+  fer: ['#16181b', '#16181b', '#d0001c', '#16181b', '#16181b', '#16181b', '#d0001c', '#d0001c'],
+  rbr: ['#16181b', '#1e3b8f', '#d6001c', '#1e3b8f', '#16181b', '#1e3b8f', '#1e3b8f', '#1e3b8f'],
+  mcl: ['#16181b', '#ff8000', '#2a2c30', '#2a2c30', '#16181b', '#ff8000', '#ff8000', '#2a2c30'],
+  rb: ['#16181b', '#f3f5f9', '#2e4fd8', '#17191d', '#16181b', '#f3f5f9', '#2e4fd8', '#17191d'],
+  alp: ['#16181b', '#ff87bc', '#0a5ac8', '#0a5ac8', '#16181b', '#ff87bc', '#0a5ac8', '#16181b'],
+  haa: ['#16181b', '#eceeef', '#d71920', '#16181b', '#16181b', '#eceeef', '#16181b', '#16181b'],
+  aud: ['#16181b', '#a9adb1', '#e2001a', '#141518', '#16181b', '#141518', '#e2001a', '#141518'],
+  wil: ['#16181b', '#1546b8', '#00a3e0', '#0a1f55', '#16181b', '#1546b8', '#1546b8', '#16181b'],
+  amr: ['#16181b', '#0a4d3a', '#cedc00', '#0a4d3a', '#16181b', '#0a4d3a', '#0a4d3a', '#0b0c0d'],
+  cad: ['#16181b', '#e8e9eb', '#121315', '#121315', '#16181b', '#121315', '#e8e9eb', 'chrome'],
+};
+// números (2026) por piloto; o campeão da temporada anterior usa o 1
+O3.NUMBERS = { 'Kimi Antonelli': 12, 'George Russell': 63, 'Charles Leclerc': 16, 'Lewis Hamilton': 44, 'Max Verstappen': 3, 'Isack Hadjar': 6, 'Lando Norris': 4, 'Oscar Piastri': 81,
+  'Liam Lawson': 30, 'Arvid Lindblad': 41, 'Pierre Gasly': 10, 'Franco Colapinto': 43, 'Oliver Bearman': 87, 'Nico Hülkenberg': 27, 'Gabriel Bortoleto': 5, 'Alexander Albon': 23,
+  'Carlos Sainz': 55, 'Fernando Alonso': 14, 'Lance Stroll': 18, 'Sergio Pérez': 11, 'Valtteri Bottas': 77, 'Yuki Tsunoda': 22, 'Esteban Ocon': 31, 'Jack Doohan': 7 };
+O3.carNumber = function (name) {
+  const last = S && S.results && S.results[S.results.length - 1]; if (last && last.champion === name) return 1;
+  if (O3.NUMBERS[name]) return O3.NUMBERS[name];
+  let h = 0; for (const ch of String(name)) h = (h * 31 + ch.charCodeAt(0)) % 997; return 20 + (h % 79);
+};
+O3.liveryTex = function (teamId, color, part = 'body', number = null) {
+  const W2 = 512, H2 = 256; const Z0 = O3.CAR_Z0, Z1 = O3.CAR_Z1; const zx = (z) => U.clamp(((z - Z0) / (Z1 - Z0)) * W2, 0, W2);
   return O3.canvasTex(W2, H2, (g) => {
-    const both = (a0, a1, fn) => { fn(a0 * H2, a1 * H2); fn((1 - a1) * H2, (1 - a0) * H2); }; // lados direito e esquerdo
+    const both = (a0, a1, fn) => { fn(a0 * H2, a1 * H2); fn((1 - a1) * H2, (1 - a0) * H2); };
+    const poly = (pts, c) => { g.fillStyle = c; g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fill(); };
     const P = {
       base: (c) => { g.fillStyle = c; g.fillRect(0, 0, W2, H2); },
       band: (z0, z1, a0, a1, c) => { g.fillStyle = c; both(a0, a1, (y0, y1) => g.fillRect(zx(z0), y0, zx(z1) - zx(z0), y1 - y0)); },
-      grad: (f0, f1, a0, a1, c0, c1) => { const gr = g.createLinearGradient(f0 * W2, 0, f1 * W2, 0); gr.addColorStop(0, c0); gr.addColorStop(1, c1); g.fillStyle = gr; both(a0, a1, (y0, y1) => g.fillRect(f0 * W2, y0, W2 - f0 * W2, y1 - y0)); },
-      diag: (c) => { g.fillStyle = c; both(0.12, 0.34, (y0, y1) => { g.beginPath(); g.moveTo(zx(-1.2), y1); g.lineTo(zx(-0.4), y0); g.lineTo(zx(1.9), y0); g.lineTo(zx(1.3), y1); g.closePath(); g.fill(); }); },
+      side: (sd, z0, z1, a0, a1, c) => { g.fillStyle = c; g.fillRect(zx(z0), a0 * H2, zx(z1) - zx(z0), (a1 - a0) * H2); },
+      // degradê ao longo do carro: sólido de z0 a z1, some até z2
+      fade: (z0, z1, z2, a0, a1, c) => { const gr = g.createLinearGradient(zx(z1), 0, zx(z2), 0); gr.addColorStop(0, c); gr.addColorStop(1, c + '00'); g.fillStyle = c; both(a0, a1, (y0, y1) => g.fillRect(zx(z0), y0, zx(z1) - zx(z0), y1 - y0)); g.fillStyle = gr; both(a0, a1, (y0, y1) => g.fillRect(zx(z1), y0, zx(z2) - zx(z1), y1 - y0)); },
+      sideFade: (sd, z0, z1, z2, a0, a1, c) => { const gr = g.createLinearGradient(zx(z0), 0, zx(z2), 0); gr.addColorStop(0, c + '00'); gr.addColorStop((z1 - z0) / (z2 - z0), c + 'cc'); gr.addColorStop(1, c + '00'); g.fillStyle = gr; const [y0, y1] = sd === 'R' ? [a0 * H2, a1 * H2] : [(1 - a1) * H2, (1 - a0) * H2]; g.fillRect(zx(z0), y0, zx(z2) - zx(z0), y1 - y0); },
+      // paralelogramo inclinado (cortes geométricos)
+      para: (z0, z1, a0, a1, sk, c) => both(a0, a1, (y0, y1) => { const dx = (zx(z1) - zx(z0)) * sk * 0.5; poly([[zx(z0) + dx, y0], [zx(z1) + dx, y0], [zx(z1) - dx, y1], [zx(z0) - dx, y1]], c); }),
+      chevrons: (sd, c) => { g.strokeStyle = c; g.lineWidth = 3; const [y0, y1] = sd === 'R' ? [0.14 * H2, 0.45 * H2] : [0.55 * H2, 0.86 * H2]; for (let z = -0.8; z < 1.6; z += 0.28) { const x = zx(z); g.beginPath(); g.moveTo(x, y0); g.lineTo(x + 14, (y0 + y1) / 2); g.lineTo(x, y1); g.stroke(); } },
     };
-    (O3.LIVERY_ART[teamId] || ((Q) => { Q.base(color); Q.band(-3, 3, 0, 0.2, '#16181b'); Q.band(-0.5, 1.6, 0.3, 0.34, '#f2f2f2'); }))(P);
-    // linhas de painel e leve sujeira de borracha embaixo
-    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; for (const z of [-1.62, -0.85, 0.08, 1.3]) { g.beginPath(); g.moveTo(zx(z), 0); g.lineTo(zx(z), H2); g.stroke(); }
+    (O3.LIVERY_ART[teamId] || ((Q) => { Q.base(color); Q.band(-3, 3, 0, 0.2, '#16181b'); Q.band(-0.5, 1.6, 0.3, 0.34, '#f2f2f2'); }))(P, part);
+    // linhas de painel e sujeira de borracha embaixo
+    g.strokeStyle = 'rgba(0,0,0,.16)'; g.lineWidth = 1; for (const z of [-1.62, -0.85, 0.08, 1.3]) { g.beginPath(); g.moveTo(zx(z), 0); g.lineTo(zx(z), H2); g.stroke(); }
     const gr = g.createLinearGradient(0, 0, 0, H2 * 0.12); gr.addColorStop(0, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, W2, H2 * 0.12);
-    // número do carro no bico, dos dois lados
+    // número do piloto: em cima do bico (lido de frente) e nas laterais da capa do motor
+    if (number != null && part === 'body') {
+      g.font = 'bold 34px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+      const ink = (x, y, rot) => { g.save(); g.translate(x, y); g.rotate(rot); g.lineWidth = 5; g.strokeStyle = 'rgba(0,0,0,.55)'; g.strokeText(String(number), 0, 0); g.fillStyle = '#ffffff'; g.fillText(String(number), 0, 0); g.restore(); };
+      ink(zx(-2.25), 0.5 * H2, Math.PI / 2);
+      g.font = 'bold 26px sans-serif'; ink(zx(1.35), 0.36 * H2, 0); ink(zx(1.35), 0.64 * H2, Math.PI);
+    }
   }, false);
 };
 // corpo "loft": seções superelípticas interpoladas (Catmull-Rom) ao longo do comprimento
@@ -720,8 +827,12 @@ O3.airfoil = function (chord, thick, angle, camber = 0.05) {
 O3.makeCar = function (teamId, colorOverride, opts = {}) {
   const T = THREE;
   const liv = O3.LIVERY[teamId] || [colorOverride || (G.team(teamId) || {}).color || '#888', '#16181b'];
-  const matte = teamId === 'rbr' || teamId === 'aud';
-  const bodyM = O3.mat('body' + teamId + liv[0], () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0]), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
+  const matte = false; // em 2026 as pinturas voltaram a ser brilhantes (a Red Bull inclusive)
+  const kit = (O3.KIT[teamId] || ['#16181b', liv[0], liv[1], liv[1], '#16181b', liv[0], liv[1], '#16181b']);
+  const solid = (c, sh = 90) => O3.mat('s' + c + sh, () => (c === 'chrome' ? new T.MeshPhongMaterial({ color: 0xd9dde2, shininess: 160, specular: 0xffffff }) : new T.MeshPhongMaterial({ color: new T.Color(c).convertSRGBToLinear(), shininess: sh, specular: 0x555555 })));
+  const num = opts.number;
+  const bodyM = O3.mat('body' + teamId + liv[0] + '#' + num, () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0], 'body', num), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
+  const podM = O3.mat('pod' + teamId + liv[0], () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0], 'pod'), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
   const paint = O3.mat('p' + liv[0] + matte, () => new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: matte ? 18 : 90, specular: 0x555555 }));
   const accent = O3.mat('a' + liv[1], () => new T.MeshPhongMaterial({ color: new T.Color(liv[1]).convertSRGBToLinear(), shininess: 90, specular: 0x555555 }));
   const carbon = O3.mat('carbon', () => new T.MeshPhongMaterial({ color: 0x17191d, shininess: 55, specular: 0x3a3a3a }));
@@ -754,7 +865,7 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
     push(O3.loft([
       [-0.62, 0.13, 0.57, 0.3, 4, sx * 0.56], [-0.48, 0.19, 0.6, 0.22, 4, sx * 0.56], [-0.1, 0.22, 0.59, 0.15, 3.6, sx * 0.55], [0.45, 0.19, 0.5, 0.12, 3.2, sx * 0.5],
       [0.95, 0.13, 0.38, 0.12, 3, sx * 0.42], [1.4, 0.06, 0.27, 0.14, 2.6, sx * 0.33],
-    ], 20, 5), bodyM);
+    ], 20, 5), podM);
     box(0.24, 0.22, 0.02, dark, sx * 0.56, 0.44, -0.63);                       // boca da entrada de ar
     prof([[-0.45, 0.13], [-0.45, 0.6], [-0.4, 0.62], [-0.4, 0.13]], 0.02, carbon, sx * 0.79);  // defletor vertical
   }
@@ -769,23 +880,22 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   box(1.1, 0.012, 0.5, carbon, 0, 0.19, 2.2, -0.42);                         // rampa do difusor
   for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) prof([[1.95, 0.07], [2.42, 0.33], [2.42, 0.07]], 0.012, carbon, x, 0.002);
   // ---- asa dianteira (3 elementos, com placas laterais) ----
-  wing(-2.98, 0.085, 0.34, 0.09, 0.05, 1.84, carbon, 0, 0.06);
-  wing(-2.73, 0.135, 0.22, 0.08, 0.28, 1.8, paint, 0, 0.05);
-  wing(-2.58, 0.19, 0.16, 0.08, 0.55, 1.72, accent, 0, 0.04);
+  wing(-2.98, 0.085, 0.34, 0.09, 0.05, 1.8, solid(kit[0], 50), 0, 0.06);
+  wing(-2.73, 0.135, 0.22, 0.08, 0.28, 1.76, solid(kit[1]), 0, 0.05);
+  wing(-2.58, 0.19, 0.16, 0.08, 0.55, 1.68, solid(kit[2]), 0, 0.04);
   for (const sx of [-1, 1]) {
-    prof([[-3.0, 0.045], [-3.0, 0.17], [-2.78, 0.26], [-2.48, 0.27], [-2.44, 0.16], [-2.56, 0.045]], 0.016, carbon, sx * 0.925); box(0.02, 0.03, 0.42, accent, sx * 0.925, 0.22, -2.72, -0.12);
+    prof([[-3.0, 0.045], [-3.0, 0.17], [-2.78, 0.26], [-2.48, 0.27], [-2.44, 0.16], [-2.56, 0.045]], 0.016, solid(kit[3]), sx * 0.905); box(0.02, 0.03, 0.42, solid(kit[2]), sx * 0.905, 0.22, -2.72, -0.12);
     box(0.02, 0.08, 0.22, carbon, sx * 0.1, 0.14, -2.68, 0.2);              // suportes do bico
   }
   // ---- asa traseira, beam wing e luz de chuva ----
-  wing(2.2, 0.82, 0.34, 0.1, 0.16, 1.0, carbon, 0, 0.07);
-  wing(2.5, 0.95, 0.22, 0.1, 0.55, 1.0, paint, 0, 0.05);
-  for (const sx of [-1, 1]) { prof([[2.14, 0.52], [2.14, 0.88], [2.24, 1.03], [2.74, 1.05], [2.76, 0.64], [2.55, 0.46]], 0.018, carbon, sx * 0.51); prof([[2.2, 0.95], [2.26, 1.02], [2.74, 1.04], [2.74, 0.95]], 0.022, paint, sx * 0.51, 0.003); }
-  wing(2.18, 0.4, 0.2, 0.1, 0.2, 0.9, carbon); wing(2.3, 0.48, 0.15, 0.1, 0.45, 0.88, carbon);
+  wing(2.2, 0.82, 0.34, 0.1, 0.16, 1.0, solid(kit[4], 50), 0, 0.07);
+  wing(2.5, 0.95, 0.22, 0.1, 0.55, 1.0, solid(kit[5]), 0, 0.05);
+  for (const sx of [-1, 1]) { prof([[2.14, 0.52], [2.14, 0.88], [2.24, 1.03], [2.74, 1.05], [2.76, 0.64], [2.55, 0.46]], 0.018, solid(kit[6]), sx * 0.51); prof([[2.14, 0.52], [2.14, 0.62], [2.55, 0.5], [2.55, 0.46]], 0.022, carbon, sx * 0.51, 0.003); }
   prof([[2.05, 0.45], [2.4, 0.86], [2.48, 0.86], [2.18, 0.45]], 0.03, carbon);   // pilone ("pescoço de cisne")
   box(0.12, 0.05, 0.03, redL, 0, 0.32, 2.44);
   // ---- halo, retrovisores, suspensão ----
   const halo = new T.TubeGeometry(new T.CatmullRomCurve3([[-0.33, 0.6, 0.0], [-0.31, 0.83, -0.22], [-0.18, 0.9, -0.5], [0, 0.915, -0.6], [0.18, 0.9, -0.5], [0.31, 0.83, -0.22], [0.33, 0.6, 0.0]].map((a) => new T.Vector3(...a))), 28, 0.03, 8, false);
-  push(halo, carbon); push(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(0, 0.915, -0.6), new T.Vector3(0, 0.83, -0.76), new T.Vector3(0, 0.6, -0.9)]), 10, 0.032, 8, false), carbon);
+  push(halo, solid(kit[7])); push(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(0, 0.915, -0.6), new T.Vector3(0, 0.83, -0.76), new T.Vector3(0, 0.6, -0.9)]), 10, 0.032, 8, false), solid(kit[7]));
   for (const sx of [-1, 1]) {
     prof([[-0.66, 0.68], [-0.66, 0.75], [-0.56, 0.76], [-0.56, 0.68]], 0.17, paint, sx * 0.5, 0.01);
     box(0.13, 0.055, 0.004, metal, sx * 0.5, 0.715, -0.556); box(0.03, 0.12, 0.05, carbon, sx * 0.42, 0.64, -0.6, 0, 0, sx * 0.5);
@@ -844,11 +954,19 @@ O3.makeSafetyCar = function () {
   push(new T.BoxGeometry(1.8, 0.06, 0.3), paintM, 0, 0.86, 2.2);
   const merged = O3.merge(parts); merged.forEach((m) => { m.castShadow = true; body.add(m); });
   const tyre = new T.MeshPhongMaterial({ color: 0x151517, shininess: 10 }); const rim = new T.MeshPhongMaterial({ color: 0xc0c4c8, shininess: 120 });
+  const wls = [];
   for (const [x, z] of [[-0.88, -1.45], [0.88, -1.45], [-0.88, 1.4], [0.88, 1.4]]) {
-    const w = new T.Mesh(new T.CylinderGeometry(0.34, 0.34, 0.28, 24), tyre); w.rotation.z = Math.PI / 2; w.position.set(x, 0.34, z); g.add(w);
-    const r = new T.Mesh(new T.CircleGeometry(0.24, 20), rim); r.rotation.y = Math.sign(x) * Math.PI / 2; r.position.set(x + Math.sign(x) * 0.145, 0.34, z); g.add(r);
+    const wg = new T.Group(); wg.position.set(x, 0.34, z); g.add(wg); wls.push(wg);
+    const w = new T.Mesh(new T.CylinderGeometry(0.34, 0.34, 0.28, 24), tyre); w.rotation.z = Math.PI / 2; wg.add(w);
+    const r = new T.Mesh(new T.CircleGeometry(0.24, 20), rim); r.rotation.y = Math.sign(x) * Math.PI / 2; r.position.x = Math.sign(x) * 0.145; wg.add(r);
+    const sp = new T.Mesh(new T.BoxGeometry(0.02, 0.44, 0.05), new T.MeshPhongMaterial({ color: 0x2a2d32 })); sp.position.x = Math.sign(x) * 0.15; wg.add(sp);
   }
-  g.userData = { body, wheels: [] };
+  g.userData.wheels = wls;
+  const bar = new T.Mesh(new T.BoxGeometry(1.15, 0.09, 0.22), new T.MeshPhongMaterial({ color: 0x1a1a1a })); bar.position.set(0, 1.27, -0.15); g.add(bar);
+  const barL = new T.Mesh(new T.BoxGeometry(0.42, 0.1, 0.18), new T.MeshBasicMaterial({ color: 0x2a2a2a })); barL.position.set(-0.32, 1.3, -0.15); g.add(barL);
+  const barR = new T.Mesh(new T.BoxGeometry(0.42, 0.1, 0.18), new T.MeshBasicMaterial({ color: 0x2a2a2a })); barR.position.set(0.32, 1.3, -0.15); g.add(barR);
+  const green = new T.Mesh(new T.BoxGeometry(0.16, 0.1, 0.18), new T.MeshBasicMaterial({ color: 0x0a1a0f })); green.position.set(0, 1.3, -0.15); g.add(green);
+  g.userData = { body, wheels: g.userData.wheels || [], barL, barR, green };
   return g;
 };
 
@@ -990,7 +1108,7 @@ O3.frame = function (dists, focusId) {
   const camPos = camera.position;
   for (const o of live) {
     const c = o.c;
-    if (!O3.cars[c.id]) { const mates = R.cars.filter((x) => x.team === c.team).map((x) => String(x.id)).sort(); O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color, { tcam: mates.indexOf(String(c.id)) === 1 }); scene.add(O3.cars[c.id]); }
+    if (!O3.cars[c.id]) { const mates = R.cars.filter((x) => x.team === c.team).map((x) => String(x.id)).sort(); O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color, { tcam: mates.indexOf(String(c.id)) === 1, number: O3.carNumber(G.driver(c.id).name) }); scene.add(O3.cars[c.id]); }
     const m = O3.cars[c.id]; const lat = O3.lat[c.id] || 0; const p0 = at(o.d, 0); const p = { x: p0.x - p0.tz * lat, z: p0.z + p0.tx * lat, tx: p0.tx, tz: p0.tz };
     const prevD = m.userData.lastD;
     // guinada: o carro aponta para onde está indo (inclui a troca de faixa)
@@ -1016,15 +1134,20 @@ O3.frame = function (dists, focusId) {
     const far = Math.hypot(p.x - camPos.x, p.z - camPos.z) > 90;
     (m.userData.body || m).children.forEach((ch) => { if (ch.isMesh) ch.castShadow = !far; });
   }
-  // safety car à frente do líder
-  const sc = R.sc && R.sc.type === 'SC';
-  if (sc && !O3.scCar) {
-    O3.scCar = O3.makeSafetyCar();
-    const bar = new T.Mesh(new T.BoxGeometry(0.9, 0.1, 0.2), new T.MeshBasicMaterial({ color: 0xffa000 })); bar.position.set(0, 1.26, -0.1); bar.scale.set(1.3, 1, 1); O3.scCar.add(bar); O3.scCar.userData.bar = bar; scene.add(O3.scCar);
+  // safety car: estacionado no fim do pit lane; sai quando é acionado, segura o pelotão e volta aos boxes
+  if (!O3.scCar) {
+    O3.scCar = O3.makeSafetyCar(); scene.add(O3.scCar);
   }
-  if (O3.scCar) {
-    O3.scCar.visible = !!sc;
-    if (sc) { const lead = live.find((o) => o.c.id === R.order[0]); if (lead) { const p = at(lead.d + 90 / L); O3.scCar.position.set(p.x, 0, p.z); O3.scCar.rotation.y = Math.atan2(-p.tx, -p.tz); O3.scCar.userData.bar.material.color.setHex(Math.floor(now / 250) % 2 ? 0xffa000 : 0x402000); } }
+  { const st = O3.sc; const m = O3.scCar; const ud = m.userData;
+    const lat = st.phase === 'park' ? pitLat : st.phase === 'pit' ? pitLat * Math.max(0, Math.min(1, st.k / 0.15)) : 0;
+    const d = st.phase === 'park' ? pitIn + pitSpan * 0.93 : st.d;
+    const q = at(d, 0); m.position.set(q.x - q.tz * lat, 0, q.z + q.tx * lat); m.rotation.y = Math.atan2(-q.tx, -q.tz);
+    const on = st.phase === 'out' || st.phase === 'in';
+    const blink = Math.floor(now / 230) % 2;
+    ud.barL.material.color.setHex(on ? (blink ? 0xffb000 : 0x3a2200) : 0x2a2a2a); ud.barR.material.color.setHex(on ? (blink ? 0x3a2200 : 0xffb000) : 0x2a2a2a);
+    if (ud.green) ud.green.material.color.setHex(st.phase === 'in' ? (blink ? 0x22ff55 : 0x0a3315) : 0x0a1a0f);
+    const travel = ud.lastD === undefined ? 0 : (((d - ud.lastD + 1.5) % 1) - 0.5) * L; ud.lastD = d;
+    if (Math.abs(travel) < 100) ud.wheels.forEach((w) => (w.rotation.x -= travel / 0.34));
   }
   // câmera
   const focus = live.find((o) => o.c.id === focusId);

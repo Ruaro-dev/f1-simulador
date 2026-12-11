@@ -264,6 +264,14 @@ W_UI.drawCars = function (now) {
   W_UI.vb = W_UI.vb.map((v, i) => v + (target[i] - v) * 0.12);
   svg.setAttribute('viewBox', W_UI.vb.map((v) => v.toFixed(1)).join(' '));
   svg.classList.toggle('zoom', !!camPt && !is3d);
+  // safety car (no mapa e no 3D)
+  const dtSim = Math.min(0.25, (now - (W_UI._scT || now)) / 1000) * (UI.speed || 0); W_UI._scT = now;
+  const sc = O3.scUpdate(dists, prof, R, dtSim);
+  let scEl = svg.querySelector('.scmark');
+  if (!scEl) { scEl = document.createElementNS('http://www.w3.org/2000/svg', 'g'); scEl.setAttribute('class', 'scmark'); scEl.innerHTML = '<rect x="-22" y="-14" width="44" height="28" rx="6"/><text y="7">SC</text>'; g.parentNode.appendChild(scEl); }
+  const scOn = sc.phase === 'out' || sc.phase === 'in';
+  scEl.style.display = scOn ? '' : 'none';
+  if (scOn) { const pt = p.getPointAtLength(sc.d * len); scEl.setAttribute('transform', `translate(${pt.x.toFixed(1)} ${pt.y.toFixed(1)})`); g.parentNode.appendChild(scEl); }
   if (is3d) O3.frame(dists, focus);
   // luzes de largada
   const lights = document.getElementById('lights');
@@ -341,16 +349,16 @@ W_UI.race = function () {
   const mine = R.cars.filter((c) => c.me);
   const view = `<div class="seg cam">${[['2d', 'Mapa 2D'], ['onboard', 'Cockpit'], ['tcam', 'T-cam'], ['chase', 'Perseguição'], ['tv', 'TV']].map(([k, n]) => `<button class="${O3.mode === k ? 'on' : ''}" data-act="view3d" data-v="${k}">${n}</button>`).join('')}</div>`;
   const camBtns = `<div class="seg cam"><button class="${!W_UI.cam ? 'on' : ''}" data-act="follow" data-id="">Circuito</button><button class="${W_UI.cam === R.order[0] ? 'on' : ''}" data-act="follow" data-id="${R.order[0]}">Líder</button>${mine.map((c) => `<button class="${W_UI.cam === c.id ? 'on' : ''}" data-act="follow" data-id="${c.id}">${G.code(G.driver(c.id))}</button>`).join('')}</div>`;
-  return `<div class="race">
+  return `<div class="race${W_UI.full ? ' full' : ''}">
     <div class="rhead"><div id="r-head" class="rh">${sn.head}</div>
       <div class="seg speed" title="Velocidade da transmissão em relação ao tempo real">${W_UI.SPEEDS.map(([v, n]) => `<button class="${UI.speed === v ? 'on' : ''}" data-act="speed" data-v="${v}">${n}</button>`).join('')}<button data-act="toEnd">Fim ⏭</button></div></div>
     <div class="rgrid2">
-      <div class="mapcard big"><div class="maptop">${view}${camBtns}</div>
+      <div class="mapcard big"><div class="maptop">${view}${camBtns}<button class="fsbtn" data-act="fullscreen" title="${W_UI.full ? 'Sair da tela cheia (Esc)' : 'Tela cheia'}">${W_UI.full ? '✕ Sair' : '⛶ Tela cheia'}</button></div>
         <div class="mapwrap ${O3.mode !== '2d' ? 'is3d' : ''}">${O3.mode !== '2d' ? `<div id="o3wrap" class="o3">${O3.loading ? '<p class="o3msg">Carregando 3D…</p>' : ''}</div><div id="o3hud" class="hud"></div>` : ''}${UI.trackSvg(tr.id, { cars: true, id: 'racemap', cls: 'race' + (O3.mode !== '2d' ? ' mini' : '') })}
           <div class="lights" id="lights"><span></span><span></span><span></span><span></span><span></span></div>
           <div class="tick" id="r-tick">${sn.tick}</div></div>
         <div class="lapprog"><span id="lapbar"></span></div>
-        <div class="mapfoot"><span>${tr.circuit} · ${tr.km} km · ${tr.id === 'jpn' ? 'traçado em oito' : 'sentido ' + (W.ccw(tr.id) ? 'anti-horário' : 'horário')}</span><span class="muted">traçado: f1-circuits (MIT)</span></div></div>
+        <div class="mapfoot"><span>${tr.circuit} · ${tr.km} km · ${tr.id === 'jpn' ? 'traçado em oito' : 'sentido ' + (W.ccw(tr.id) ? 'anti-horário' : 'horário')}</span><span class="muted">traçado: ${{ tumftm: 'TUM racetrack-database', telemetria: 'telemetria da F1 (TracingInsights)' }[(DATA.CIRCUITS[tr.id] || {}).src] || 'f1-circuits'}</span></div></div>
       <div class="tower" id="r-tower">${sn.tower}</div>
     </div>
     <div class="rgrid3"><div class="ctrls" id="r-ctrl">${W_UI.ctrls()}</div><div class="side" id="r-side">${sn.side}</div></div>
@@ -358,6 +366,16 @@ W_UI.race = function () {
 };
 
 W_UI.speed = (ds) => { UI.speed = +ds.v; };
+// tela cheia: a transmissão ocupa a janela toda (e o monitor, quando o navegador deixa)
+W_UI.fullscreen = () => {
+  W_UI.full = !W_UI.full; O3._w = 0;
+  try {
+    if (W_UI.full && !document.fullscreenElement && document.documentElement.requestFullscreen) document.documentElement.requestFullscreen().then(() => { W_UI._fsReal = true; }).catch(() => {});
+    else if (!W_UI.full && document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  } catch (e) { /* dentro de alguns iframes o navegador não deixa: fica a tela cheia da janela */ }
+};
+document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && W_UI._fsReal) { W_UI._fsReal = false; if (W_UI.full) { W_UI.full = false; O3._w = 0; UI.render(); } } });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && W_UI.full) { W_UI.full = false; O3._w = 0; UI.render(); } });
 W_UI.view3d = (ds) => { O3.setMode(ds.v); W_UI.vb = null; };
 W_UI.toEnd = () => { const R = S.wk.race; while (!R.finished) W.raceLap(); W_UI.postReady = true; };
 W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; W_UI.snap = W_UI.parts(); };

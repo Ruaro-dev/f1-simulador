@@ -187,7 +187,7 @@ label.slider { margin: 12px 0; color: var(--txt); font-size: 13px; }
 .mapcard .tmap { height: 330px; }
 .mapcard.big .tmap { height: clamp(360px, 58vh, 620px); }
 .mapwrap { position: relative; overflow: hidden; border-radius: 8px; }
-.mapwrap.is3d { height: clamp(360px, 58vh, 620px); background: #000; }
+.mapwrap.is3d { height: clamp(420px, 68vh, 780px); background: #000; }
 .o3 { position: absolute; inset: 0; }
 .o3 canvas { display: block; }
 .o3msg { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; color: var(--mut); }
@@ -212,7 +212,7 @@ label.slider { margin: 12px 0; color: var(--txt); font-size: 13px; }
 .lapprog span { display: block; height: 100%; width: 0; background: var(--acc); }
 .pitb { font: 700 9px var(--mono); background: var(--acc); color: #111; padding: 1px 4px; border-radius: 3px; }
 .tower tr[data-act] { cursor: pointer; } .tower tr.fol td { background: color-mix(in srgb, #fff 8%, transparent); }
-.rgrid2 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); gap: 14px; align-items: start; }
+.rgrid2 { display: grid; grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr); gap: 14px; align-items: start; }
 .rgrid3 { display: grid; grid-template-columns: minmax(0, 1.35fr) minmax(340px, 1fr); gap: 14px; margin-top: 14px; }
 .ctrls { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 10px; align-content: start; }
 .rh { display: flex; align-items: center; gap: 16px; }
@@ -283,3 +283,15 @@ label.slider { margin: 12px 0; color: var(--txt); font-size: 13px; }
   .body { flex-direction: column; } .nav { width: auto; flex-direction: row; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
   .nav button { white-space: nowrap; } .title { grid-template-columns: 1fr; padding: 20px; } .kpis { gap: 12px; } .attrs { grid-template-columns: repeat(3, 1fr); } .form { grid-template-columns: 1fr; }
 }
+
+/* tela cheia da transmissão */
+.maptop .fsbtn { margin-left: auto; background: var(--panel2); border: 1px solid var(--line2); color: var(--txt); border-radius: 6px; padding: 5px 10px; font-weight: 650; cursor: pointer; }
+.maptop .fsbtn:hover { border-color: var(--acc); color: var(--acc); }
+.race.full { position: fixed; inset: 0; z-index: 900; background: var(--bg); overflow: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 8px; }
+.race.full .rgrid2 { grid-template-columns: minmax(0, 1fr) 380px; flex: 1 0 auto; }
+.race.full .mapwrap { height: calc(100vh - 150px); min-height: 320px; }
+.race.full .mapwrap.is3d { height: calc(100vh - 150px); }
+.race.full .mapwrap:not(.is3d) .tmap { max-height: calc(100vh - 150px); }
+.race.full .tower { max-height: calc(100vh - 110px); overflow: auto; }
+@media (max-width: 900px) { .race.full .rgrid2 { grid-template-columns: 1fr; } .race.full .mapwrap, .race.full .mapwrap.is3d { height: calc(100vh - 190px); } }
+.tmap .scmark rect { fill: #ffb000; stroke: #0a0c0f; stroke-width: 4; } .tmap .scmark text { font: 800 20px var(--mono); fill: #111; text-anchor: middle; }
