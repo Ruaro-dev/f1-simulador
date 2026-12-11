@@ -368,7 +368,7 @@ O3.build = function (tid) {
     ps.set(p.x, (night ? 22 : 4.8) * sc.y, p.z); mtx.compose(ps, q, sc); crown.setMatrixAt(placed, mtx); placed++;
   }
   trunk.count = crown.count = placed; trunk.castShadow = crown.castShadow = !night; scene.add(trunk, crown);
-  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, tv, tex };
+  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, tv, tex };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null;
   O3.ready = true;
 };
@@ -519,12 +519,16 @@ O3.frame = function (dists, focusId) {
   }
   const onTrack = live.filter((o) => !o.pit).sort((a, b) => b.d - a.d);
   // carros colados (menos de ~6 m) vão para o lado, como numa disputa; ninguém é empurrado para trás
-  let prevD = null, prevLane = 0;
+  // até 5 carros lado a lado (largura toda da pista): no mesmo "trilho" sempre há 5 carros de distância
+  const LANES = [0, 1, -1, 2, -2]; const laneW = (W.track().id && O3.STREET.includes(tid) ? 2.0 : 2.5);
+  let prevD = null, kk = 0;
   for (const o of onTrack) {
-    let lane = 0;
-    if (prevD !== null && (prevD - o.d) * L < 6.5) lane = prevLane === 0 ? (o.c.id.charCodeAt(o.c.id.length - 1) % 2 ? 1 : -1) : -prevLane;
-    prevD = o.d; prevLane = lane;
-    O3.lat[o.c.id] = (O3.lat[o.c.id] || 0) + (lane * 2.4 - (O3.lat[o.c.id] || 0)) * ease(1.8);
+    if (prevD !== null && (prevD - o.d) * L < 6.5) kk++; else kk = 0;
+    prevD = o.d;
+    let target = LANES[kk % 5] * laneW;
+    if (R.lap === 0) target = (o.c.grid % 2 ? -1.8 : 1.8); // grid escalonado
+    const cur = O3.lat[o.c.id];
+    O3.lat[o.c.id] = cur === undefined || R.lap === 0 ? target : cur + (target - cur) * ease(1.6);
   }
   for (const o of live) if (o.pit) O3.lat[o.c.id] = o.pitLat;
   // carros
@@ -597,8 +601,20 @@ O3.frame = function (dists, focusId) {
       if (mode === 'tcam') {
         const eye = new T.Vector3(0, 1.5, 0.75); car.localToWorld(eye); camera.position.copy(eye); camera.quaternion.copy(car.quaternion); camera.rotateX(-0.1); camera.fov = 64;
       } else if (mode === 'chase') {
-        const back = at(focus.d - 9.5 / L, O3.lat[focusId] || 0); const ahead = at(focus.d + 12 / L, O3.lat[focusId] || 0);
-        camera.position.set(back.x, 3.4, back.z); camera.lookAt(ahead.x, 0.9, ahead.z); camera.fov = 62;
+        // atrás do carro, na direção dele (não ao longo da pista): numa curva fechada a câmera gira junto
+        // com um pequeno atraso, como nos jogos, e nunca vai parar do outro lado do muro
+        const yaw = car.rotation.y;
+        if (O3.chaseYaw === undefined || O3.chaseFor !== focusId) { O3.chaseYaw = yaw; O3.chaseFor = focusId; }
+        let dy = yaw - O3.chaseYaw; while (dy > Math.PI) dy -= 2 * Math.PI; while (dy < -Math.PI) dy += 2 * Math.PI;
+        O3.chaseYaw += dy * ease(5);
+        const dist = 7.2, sy = Math.sin(O3.chaseYaw), cy = Math.cos(O3.chaseYaw);
+        let cx = car.position.x + sy * dist, cz = car.position.z + cy * dist;
+        // mantém a câmera dentro do corredor da pista (entre os muros)
+        const ref = at(focus.d - dist / L); const nx = -ref.tz, nz = ref.tx;
+        const lat = (cx - ref.x) * nx + (cz - ref.z) * nz; const lim = O3.r.wallIn - 1.2;
+        if (Math.abs(lat) > lim) { const fix = Math.sign(lat) * lim - lat; cx += nx * fix; cz += nz * fix; }
+        camera.position.set(cx, 2.9, cz);
+        camera.lookAt(car.position.x - sy * 7, 1.0, car.position.z - cy * 7); camera.fov = 64;
       } else if (mode === 'tv') {
         const tv = O3.r.tv; let cur = O3.tvIdx !== null ? tv[O3.tvIdx] : null;
         const rel = (st) => ((st.d - focus.d + 1.5) % 1 - 0.5) * L; // >0: câmera à frente do carro
