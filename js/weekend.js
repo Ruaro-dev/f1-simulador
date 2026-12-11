@@ -449,7 +449,8 @@ W.raceLap = function () {
       c.age = age0; c.wear = age0 / W.life(nt, tr, c.car, d, wet);
       c.box = null; c.pitLap = true;
       if (c.me || pos < 6) W.log(`${W.carName(c)} para nos boxes: ${COMP[nt].name}${note} — ${Math.max(1.8, stat).toFixed(1)}s parado`, c.me ? 'me' : '');
-      if (c.plan.length && c.plan[0].lap <= lap + 4) c.plan.shift();
+      // a parada feita conta como a próxima do plano (mesmo antecipada pelo box manual)
+      if (c.plan.length && c.plan[0].lap <= lap + 12) c.plan.shift();
     } else c.pitLap = false;
     // incidentes
     const modeErr = { cons: 0.6, norm: 1, push: 1.6 }[c.mode];

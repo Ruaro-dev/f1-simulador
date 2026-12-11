@@ -91,3 +91,9 @@ Tela cheia: o botão "⛶ Tela cheia" da transmissão ocupa a janela inteira (e 
 - Tela inicial e visão geral com a foto 3D do carro da equipe, renderizada em estúdio.
 - Classificação ao vivo: Q1, Q2 e Q3 com relógio da sessão, voltas de saída, voltas rápidas e de desaceleração, setores coloridos (roxo, verde, amarelo), zona de eliminação e as mesmas câmeras da corrida. Dá para continuar simulando rápido.
 - 3D: céu com sol, nuvens ou estrelas; reflexos do ambiente na pintura (com verniz), carbono e metal; brilho das luzes e antisserrilhado; asfalto com borracha na trajetória; zebras em relevo; barreiras Tecpro; postes do alambrado. O botão "Gráficos" alterna entre alta e leve (para computadores mais simples).
+
+## Estratégia e box
+
+- Antes da largada: para cada piloto, os três compostos com ritmo, volta do "cliff" e jogos disponíveis; sugestões do estrategista com a linha do tempo dos stints; e o seu plano editável — escolha o composto de cada stint, arraste a volta de cada parada, acrescente ou remova paradas. Cada stint mostra o desgaste previsto (verde, amarelo ou vermelho além do cliff) e o plano avisa se falta o segundo composto obrigatório ou se não há jogos suficientes.
+- Na corrida: cartão de cada piloto com posição e gaps, desgaste do pneu e voltas até o cliff, ritmo (poupar, normal, atacar), chamada de box com um toque no composto (mostra onde o carro volta se parar agora), o plano até o fim com ajuste da próxima parada e o estrategista automático.
+- A parada feita (mesmo antecipada pelo box manual) conta como a próxima do plano, sem parar duas vezes.
