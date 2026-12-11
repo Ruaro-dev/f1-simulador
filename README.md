@@ -75,3 +75,7 @@ Para mudar o equilíbrio, os números principais ficam em `js/data.js` (`DATA.RU
 ## Créditos
 
 Traçados dos circuitos: [f1-circuits](https://github.com/bacinger/f1-circuits), de Tomislav Bacinger, sob licença MIT (ver `LICENSE-circuits.md`). Os dados foram convertidos para SVG. A ordem dos pontos de Singapura foi invertida para seguir o sentido anti-horário real. O ponto de partida e o sentido de todos os 24 traçados foram conferidos pela direção da curva 1 de cada circuito.
+
+Traçado e largura de 12 circuitos (Xangai, Suzuka, Sakhir, Montreal, Red Bull Ring, Silverstone, Spa, Hungaroring, Monza, COTA, Hermanos Rodríguez e Interlagos): [racetrack-database](https://github.com/TUMFTM/racetrack-database), da TUM (Instituto de Engenharia Automotiva), sob licença LGPL-3.0 (ver `LICENSE-racetrack-database.md`). São a linha central a cada 5 m e a largura medida por satélite, alinhadas ao traçado anterior (desvio médio de 2–3 m). Os outros circuitos seguem com os dados do f1-circuits.
+
+Cenário 3D (`js/themes.js`): cada circuito tem horário (dia, nublado, entardecer ou noite), cor do terreno, tipo de escape (brita ou asfalto pintado), vegetação típica, cores da torcida, mar ou lago, cidade ao redor, relevo e marcos conhecidos (roda-gigante de Suzuka e de Singapura, Marina Bay Sands, Sphere de Las Vegas, torre do COTA, Flame Towers e muralha de Baku, hotel de Yas Marina, Ferrari World, Biosfera de Montreal, estádio de Miami e Foro Sol, prédio Wing de Silverstone). As posições dos marcos são aproximadas, e as pistas são planas (sem relevo da pista).
