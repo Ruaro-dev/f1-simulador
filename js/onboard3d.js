@@ -976,7 +976,13 @@ O3.frame = function (dists, focusId) {
     const key = (o) => (o.d - ref + 2) % 1; trk.sort((x, y) => key(y) - key(x));
     for (let i = 1; i < trk.length; i++) { const o = trk[i];
       for (let j = 0; j < i; j++) { const f = trk[j]; const sc0 = arc(f, o); const gm = (key(f) - key(o)) * L * sc0;
-        if (gm >= 0 && gm < LEN && Math.abs(f.lat - o.lat) < CW - 0.08) o.d -= (LEN + 0.05 - gm) / (L * sc0); } } }
+        if (gm >= 0 && gm < LEN && Math.abs(f.lat - o.lat) < CW - 0.08) o.d -= (LEN + 0.05 - gm) / (L * sc0); } }
+    // conferência final no mundo (retângulos girados, vale para curvas de 90° e grampos): se ainda encosta, recua
+    const rect = (o) => { const q = at(o.d, 0); return { x: q.x - q.tz * o.lat, z: q.z + q.tx * o.lat, u: [q.tx, q.tz], v: [-q.tz, q.tx] }; };
+    const hit = (A, B) => { const a = rect(A), b = rect(B); if (Math.hypot(a.x - b.x, a.z - b.z) > 7) return false;
+      for (const ax of [a.u, a.v, b.u, b.v]) { const pr = (r) => Math.abs(r.u[0] * ax[0] + r.u[1] * ax[1]) * 2.75 + Math.abs(r.v[0] * ax[0] + r.v[1] * ax[1]) * 1.0;
+        if (Math.abs((b.x - a.x) * ax[0] + (b.z - a.z) * ax[1]) > pr(a) + pr(b)) return false; } return true; };
+    for (let i = 1; i < trk.length; i++) for (let j = 0; j < i; j++) { let n = 0; while (n++ < 25 && hit(trk[j], trk[i])) trk[i].d -= 0.4 / L; } }
   O3.side = sides;
   for (const o of onTrack) O3.lat[o.c.id] = o.lat;
   for (const o of live) if (o.pit) O3.lat[o.c.id] = o.pitLat;
