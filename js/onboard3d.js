@@ -189,9 +189,10 @@ O3.merge = function (parts) {
   const out = [];
   for (const [mat, gs] of byMat) {
     let n = 0; gs.forEach((g) => (n += g.attributes.position.count));
-    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3); let o = 0;
-    for (const g of gs) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
+    const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), uv = new Float32Array(n * 2); let o = 0; const hasUv = !!mat.map;
+    for (const g of gs) { pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); if (hasUv && g.attributes.uv) uv.set(g.attributes.uv.array, o * 2); o += g.attributes.position.count; g.dispose(); }
     const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('normal', new T.BufferAttribute(nor, 3));
+    if (hasUv) geo.setAttribute('uv', new T.BufferAttribute(uv, 2));
     out.push(new T.Mesh(geo, mat));
   }
   return out;
@@ -247,6 +248,12 @@ O3.build = function (tid) {
   const WRa = wsm(circ.wr), WLa = wsm(circ.wl);
   const wR = (j) => (WRa ? WRa[j] : Wc), wL = (j) => (WLa ? WLa[j] : Wc);
   const W2 = nV ? U.avg(circ.wl.concat(circ.wr)) : Wc;
+  // trajetória ideal: por fora antes da curva, por dentro no ápice, por fora na saída
+  const line = new Float32Array(N);
+  { const ks = O3.curvature(P, ds3, 22); const sh = Math.max(1, Math.round(45 / ds3));
+    for (let j = 0; j < N; j++) { const v = ks[j] - 0.5 * (ks[(j + sh) % N] + ks[(j - sh + N) % N]); const a = Math.tanh(v * 140); line[j] = a * ((a > 0 ? wR(j) : wL(j)) - 1.3); }
+    const sw = Math.max(1, Math.round(15 / ds3));
+    for (let pass = 0; pass < 2; pass++) { const t = Float32Array.from(line); for (let j = 0; j < N; j++) { let acc = 0; for (let d = -sw; d <= sw; d++) acc += t[(j + d + N) % N]; line[j] = acc / (2 * sw + 1); } } }
   const prof = O3.profile(tid);
   const vAt = (i) => O3.speedAt(prof, i / N);
   const at = (d, lat = 0) => {
@@ -441,7 +448,7 @@ O3.build = function (tid) {
   O3.vegetation(T, scene, th, { N, at, clearance, wd, W2, nearTV, night, rawAt, inWater });
   // cidade, relevo e marcos do lugar
   O3.scenery(T, scene, th, tex, { tid, N, L, at, rawAt, clearance, farFromTrack, wd, W2, night, bbox: [mnx, mxx, mnz, mxz], waterMat, allow, inWater, seaU, seaEdge });
-  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, tv, tex };
+  O3.r = { renderer, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null; O3.scCar = null;
   O3.ready = true;
 };
@@ -639,73 +646,209 @@ O3.dispose = function () {
 // ---------- Carro ----------
 O3._mats = {};
 O3.mat = function (key, make) { return O3._mats[key] || (O3._mats[key] = make()); };
-O3.makeCar = function (teamId, colorOverride) {
+// ---------- Carro (inspirado no regulamento de 2026: 3,4 m de entre-eixos, 1,9 m de largura, rodas de 18") ----------
+// Desenho da pintura de cada equipe: textura "desenrolada" da carroceria.
+// x da textura = comprimento do carro (bico -> traseira); y = volta em torno da seção (0 embaixo, 0,5 em cima, 1 embaixo de novo)
+O3.CAR_Z0 = -2.95; O3.CAR_Z1 = 2.45;
+O3.LIVERY_ART = {
+  mer: (P) => { P.base('#c9cdd1'); P.grad(0.35, 1, 0, 0.5, '#c9cdd1', '#0d0f11'); P.band(-3, 3, 0, 0.17, '#0d0f11'); P.band(-0.5, 1.6, 0.27, 0.3, '#27f4d2'); P.band(-2.95, -2.6, 0, 0.5, '#0d0f11'); },
+  fer: (P) => { P.base('#d8001d'); P.band(-3, 3, 0, 0.16, '#16171a'); P.band(0.7, 0.95, 0.3, 0.5, '#f4f4f4'); P.band(-2.95, -2.75, 0.3, 0.5, '#ffd400'); },
+  rbr: (P) => { P.base('#1b2550'); P.band(-0.6, 1.4, 0.18, 0.3, '#d6001c'); P.band(-2.95, -2.6, 0, 0.5, '#ffd400'); P.band(0.2, 1.8, 0.42, 0.5, '#d6001c'); },
+  mcl: (P) => { P.base('#ff8000'); P.band(-3, 3, 0, 0.27, '#16181b'); P.band(-2.95, -2.5, 0.27, 0.5, '#16181b'); P.band(0.4, 2.4, 0.44, 0.5, '#16181b'); },
+  rb: (P) => { P.base('#f2f4f8'); P.grad(0.1, 1, 0, 0.5, '#f2f4f8', '#2b4bd6'); P.band(-3, 3, 0, 0.12, '#14171c'); P.band(-1.6, -0.6, 0.3, 0.36, '#d6001c'); },
+  alp: (P) => { P.base('#0a5ac8'); P.grad(0.25, 0.85, 0, 0.5, '#0a5ac8', '#ff87bc'); P.band(-3, 3, 0, 0.14, '#0c1526'); },
+  haa: (P) => { P.base('#eceeef'); P.band(-3, 3, 0, 0.24, '#16171a'); P.band(-0.4, 1.8, 0.24, 0.27, '#d71920'); P.band(-2.95, -2.7, 0.3, 0.5, '#d71920'); },
+  aud: (P) => { P.base('#b9bec4'); P.grad(0.3, 0.7, 0, 0.5, '#b9bec4', '#141518'); P.band(0.0, 0.45, 0.38, 0.5, '#ff2d00'); P.band(-2.95, -2.65, 0, 0.5, '#ff2d00'); },
+  wil: (P) => { P.base('#0d2c6c'); P.grad(0.45, 1, 0.25, 0.5, '#0d2c6c', '#64c4ff'); P.band(-3, 3, 0, 0.14, '#081a40'); },
+  amr: (P) => { P.base('#0b5e46'); P.band(-1.7, 2.3, 0.28, 0.31, '#cedc00'); P.band(-3, 3, 0, 0.14, '#07382a'); },
+  cad: (P) => { P.base('#16171a'); P.diag('#f2f2f2'); P.band(-2.95, -2.7, 0.3, 0.5, '#f2f2f2'); },
+};
+O3.liveryTex = function (teamId, color, second) {
+  const T = THREE; const W2 = 512, H2 = 256; const Z0 = O3.CAR_Z0, Z1 = O3.CAR_Z1; const zx = (z) => ((z - Z0) / (Z1 - Z0)) * W2;
+  return O3.canvasTex(W2, H2, (g) => {
+    const both = (a0, a1, fn) => { fn(a0 * H2, a1 * H2); fn((1 - a1) * H2, (1 - a0) * H2); }; // lados direito e esquerdo
+    const P = {
+      base: (c) => { g.fillStyle = c; g.fillRect(0, 0, W2, H2); },
+      band: (z0, z1, a0, a1, c) => { g.fillStyle = c; both(a0, a1, (y0, y1) => g.fillRect(zx(z0), y0, zx(z1) - zx(z0), y1 - y0)); },
+      grad: (f0, f1, a0, a1, c0, c1) => { const gr = g.createLinearGradient(f0 * W2, 0, f1 * W2, 0); gr.addColorStop(0, c0); gr.addColorStop(1, c1); g.fillStyle = gr; both(a0, a1, (y0, y1) => g.fillRect(f0 * W2, y0, W2 - f0 * W2, y1 - y0)); },
+      diag: (c) => { g.fillStyle = c; both(0.12, 0.34, (y0, y1) => { g.beginPath(); g.moveTo(zx(-1.2), y1); g.lineTo(zx(-0.4), y0); g.lineTo(zx(1.9), y0); g.lineTo(zx(1.3), y1); g.closePath(); g.fill(); }); },
+    };
+    (O3.LIVERY_ART[teamId] || ((Q) => { Q.base(color); Q.band(-3, 3, 0, 0.2, '#16181b'); Q.band(-0.5, 1.6, 0.3, 0.34, '#f2f2f2'); }))(P);
+    // linhas de painel e leve sujeira de borracha embaixo
+    g.strokeStyle = 'rgba(0,0,0,.18)'; g.lineWidth = 1; for (const z of [-1.62, -0.85, 0.08, 1.3]) { g.beginPath(); g.moveTo(zx(z), 0); g.lineTo(zx(z), H2); g.stroke(); }
+    const gr = g.createLinearGradient(0, 0, 0, H2 * 0.12); gr.addColorStop(0, 'rgba(0,0,0,.35)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); g.fillStyle = gr; g.fillRect(0, 0, W2, H2 * 0.12);
+    // número do carro no bico, dos dois lados
+  }, false);
+};
+// corpo "loft": seções superelípticas interpoladas (Catmull-Rom) ao longo do comprimento
+// keys: [z, meia-largura, topo, base, expoente, centro x]
+O3.loft = function (keys, M = 24, perSeg = 6) {
+  const T = THREE; const Z0 = O3.CAR_Z0, Z1 = O3.CAR_Z1;
+  const cr = (a, b, c, d, t) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (-a + 3 * b - 3 * c + d) * t * t * t);
+  const secs = []; const nk = keys.length;
+  for (let i = 0; i < nk - 1; i++) for (let s = 0; s < perSeg; s++) {
+    const t = s / perSeg; const k0 = keys[Math.max(0, i - 1)], k1 = keys[i], k2 = keys[i + 1], k3 = keys[Math.min(nk - 1, i + 2)];
+    secs.push(k1.map((_, f) => (f === 4 ? k1[4] + (k2[4] - k1[4]) * t : cr(k0[f] ?? 0, k1[f] ?? 0, k2[f] ?? 0, k3[f] ?? 0, t))));
+  }
+  secs.push(keys[nk - 1].slice());
+  const pos = [], uv = [], idx = [];
+  const sp = (v, n) => Math.sign(v) * Math.pow(Math.abs(v), 2 / n);
+  for (const [z, w, top, bot, n, cx = 0] of secs) for (let j = 0; j <= M; j++) {
+    const th = (j / M) * Math.PI * 2; pos.push(cx + Math.max(0.002, w) * sp(Math.sin(th), n), (top + bot) / 2 + ((top - bot) / 2) * sp(-Math.cos(th), n), z);
+    uv.push((z - Z0) / (Z1 - Z0), j / M);
+  }
+  const R = M + 1;
+  for (let i = 0; i < secs.length - 1; i++) for (let j = 0; j < M; j++) { const a = i * R + j, b = (i + 1) * R + j; idx.push(a, a + 1, b, a + 1, b + 1, b); }
+  for (const [si, front] of [[0, true], [secs.length - 1, false]]) { // tampas
+    const [z, , top, bot, , cx = 0] = secs[si]; const c = pos.length / 3; pos.push(cx, (top + bot) / 2, z); uv.push((z - Z0) / (Z1 - Z0), 0.5);
+    for (let j = 0; j < M; j++) { const a = si * R + j; front ? idx.push(c, a + 1, a) : idx.push(c, a, a + 1); }
+  }
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+};
+// perfil de asa invertida (gera pressão para baixo): bordo de fuga mais alto que o de ataque
+O3.airfoil = function (chord, thick, angle, camber = 0.05) {
+  const up = [], lo = []; const n = 12;
+  for (let i = 0; i <= n; i++) {
+    const x = (1 - Math.cos((i / n) * Math.PI)) / 2; // pontos mais densos nos bordos
+    const t = 5 * thick * (0.2969 * Math.sqrt(x) - 0.126 * x - 0.3516 * x * x + 0.2843 * x ** 3 - 0.1036 * x ** 4); const cm = -camber * 4 * x * (1 - x);
+    up.push([x, cm + t]); lo.push([x, cm - t]);
+  }
+  const ca = Math.cos(angle), sa = Math.sin(angle);
+  return up.concat(lo.reverse()).map(([x, y]) => [x * chord * ca - y * chord * sa, x * chord * sa + y * chord * ca]);
+};
+O3.makeCar = function (teamId, colorOverride, opts = {}) {
   const T = THREE;
   const liv = O3.LIVERY[teamId] || [colorOverride || (G.team(teamId) || {}).color || '#888', '#16181b'];
-  const paint = O3.mat('p' + liv[0], () => new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: 90, specular: 0x666666 }));
+  const matte = teamId === 'rbr' || teamId === 'aud';
+  const bodyM = O3.mat('body' + teamId + liv[0], () => new T.MeshPhongMaterial({ map: O3.liveryTex(teamId, liv[0]), shininess: matte ? 18 : 95, specular: matte ? 0x222222 : 0x777777 }));
+  const paint = O3.mat('p' + liv[0] + matte, () => new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: matte ? 18 : 90, specular: 0x555555 }));
   const accent = O3.mat('a' + liv[1], () => new T.MeshPhongMaterial({ color: new T.Color(liv[1]).convertSRGBToLinear(), shininess: 90, specular: 0x555555 }));
-  const carbon = O3.mat('carbon', () => new T.MeshPhongMaterial({ color: 0x15171b, shininess: 40, specular: 0x333333 }));
+  const carbon = O3.mat('carbon', () => new T.MeshPhongMaterial({ color: 0x17191d, shininess: 55, specular: 0x3a3a3a }));
   const dark = O3.mat('dark', () => new T.MeshPhongMaterial({ color: 0x050607, shininess: 100, specular: 0x888888 }));
-  const tyreM = O3.mat('tyre', () => new T.MeshLambertMaterial({ color: 0x141414 }));
-  const rimM = O3.mat('rim', () => new T.MeshPhongMaterial({ color: 0x3a3e44, shininess: 120, specular: 0xaaaaaa }));
+  const metal = O3.mat('metal', () => new T.MeshPhongMaterial({ color: 0x8d939b, shininess: 120, specular: 0xbbbbbb }));
+  const redL = O3.mat('rainlight', () => new T.MeshBasicMaterial({ color: 0xff1a1a }));
+  const tcamM = O3.mat('tcam' + (opts.tcam || 'k'), () => new T.MeshPhongMaterial({ color: opts.tcam ? 0xffe100 : 0x0b0c0e, shininess: 60 }));
   const parts = [];
-  const push = (geo, mat, x, y, z, rx = 0, ry = 0, rz = 0) => { const m = new T.Object3D(); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.updateMatrix(); parts.push({ geo, mat, matrix: m.matrix }); };
+  const push = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const m = new T.Object3D(); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.updateMatrix(); parts.push({ geo, mat, matrix: m.matrix }); };
   const box = (w, h, d, mat, x, y, z, rx, ry, rz) => push(new T.BoxGeometry(w, h, d), mat, x, y, z, rx, ry, rz);
-  // perfil lateral (z,y) extrudado na largura -> peça esculpida
-  const side = (pts, width, mat, x = 0, bevel = 0.035) => {
+  // perfil (z, y) extrudado na largura x
+  const prof = (pts, width, mat, x = 0, bevel = 0.006, rz = 0) => {
     const sh = new T.Shape(); pts.forEach(([z, y], i) => (i ? sh.lineTo(-z, y) : sh.moveTo(-z, y))); sh.closePath();
-    const g = new T.ExtrudeGeometry(sh, { depth: Math.max(0.01, width - bevel * 2), bevelEnabled: true, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 2, curveSegments: 4 });
-    g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(Math.PI / 2); push(g, mat, x, 0, 0);
+    const g = new T.ExtrudeGeometry(sh, { depth: Math.max(0.004, width - bevel * 2), bevelEnabled: bevel > 0, bevelThickness: bevel, bevelSize: bevel, bevelSegments: 1, curveSegments: 4 });
+    g.translate(0, 0, -(width - bevel * 2) / 2); g.rotateY(Math.PI / 2); push(g, mat, x, 0, 0, 0, 0, rz);
   };
-  side([[-2.95, 0.15], [-2.95, 0.24], [-2.3, 0.33], [-1.6, 0.46], [-1.6, 0.2], [-2.3, 0.15]], 0.28, paint);            // bico
-  side([[-1.65, 0.14], [-1.65, 0.5], [-0.85, 0.64], [-0.82, 0.58], [0.05, 0.58], [0.05, 0.12]], 0.72, paint);          // monocoque
-  side([[0.0, 0.3], [0.0, 0.58], [0.12, 1.0], [0.45, 1.05], [1.2, 0.74], [2.25, 0.5], [2.25, 0.3]], 0.52, paint);       // capa do motor
-  side([[0.55, 1.0], [1.9, 0.78], [1.9, 0.66], [0.5, 0.92]], 0.03, accent, 0, 0.005);                                  // barbatana
-  side([[-0.55, 0.22], [-0.55, 0.58], [-0.3, 0.63], [0.6, 0.55], [1.55, 0.36], [1.55, 0.2]], 0.42, paint, -0.56);      // sidepods
-  side([[-0.55, 0.22], [-0.55, 0.58], [-0.3, 0.63], [0.6, 0.55], [1.55, 0.36], [1.55, 0.2]], 0.42, paint, 0.56);
-  box(0.36, 0.3, 0.05, dark, -0.56, 0.42, -0.58); box(0.36, 0.3, 0.05, dark, 0.56, 0.42, -0.58);                      // entradas de ar
-  box(0.24, 0.16, 0.06, dark, 0, 0.93, 0.08);                                                                         // tomada de ar
-  box(0.48, 0.03, 0.8, dark, 0, 0.585, -0.42);                                                                        // abertura do cockpit
-  box(0.54, 0.05, 1.6, accent, 0, 0.84, 1.15, -0.2);                                                                  // faixa da pintura
-  box(1.62, 0.035, 3.4, carbon, 0, 0.075, 0.1); box(1.66, 0.02, 3.2, accent, 0, 0.06, 0.15);                          // assoalho
-  box(1.0, 0.2, 0.4, carbon, 0, 0.17, 2.3, 0.35);                                                                     // difusor
-  // asa dianteira
-  box(1.96, 0.035, 0.38, carbon, 0, 0.1, -2.78); box(1.84, 0.025, 0.18, paint, 0, 0.16, -2.64, -0.35); box(1.66, 0.02, 0.13, accent, 0, 0.21, -2.56, -0.6);
-  box(0.03, 0.25, 0.5, paint, -0.98, 0.18, -2.72); box(0.03, 0.25, 0.5, paint, 0.98, 0.18, -2.72);
-  // asa traseira
-  box(1.02, 0.045, 0.3, carbon, 0, 0.86, 2.5); box(1.02, 0.03, 0.2, accent, 0, 0.99, 2.62, 0.4);
-  box(0.035, 0.52, 0.72, paint, -0.52, 0.82, 2.52); box(0.035, 0.52, 0.72, paint, 0.52, 0.82, 2.52);
-  box(0.92, 0.03, 0.16, carbon, 0, 0.44, 2.45); box(0.05, 0.42, 0.12, carbon, 0, 0.65, 2.38);
-  // halo
-  const halo = new T.TubeGeometry(new T.CatmullRomCurve3([[-0.34, 0.6, 0.02], [-0.31, 0.82, -0.22], [-0.18, 0.9, -0.52], [0, 0.91, -0.64], [0.18, 0.9, -0.52], [0.31, 0.82, -0.22], [0.34, 0.6, 0.02]].map((a) => new T.Vector3(...a))), 24, 0.03, 8, false);
-  push(halo, carbon, 0, 0, 0);
-  push(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(0, 0.91, -0.64), new T.Vector3(0, 0.8, -0.8), new T.Vector3(0, 0.62, -0.92)]), 8, 0.032, 8, false), carbon, 0, 0, 0);
-  // retrovisores
-  box(0.15, 0.07, 0.05, paint, -0.5, 0.71, -0.62); box(0.15, 0.07, 0.05, paint, 0.5, 0.71, -0.62);
-  box(0.12, 0.02, 0.02, carbon, -0.42, 0.68, -0.6); box(0.12, 0.02, 0.02, carbon, 0.42, 0.68, -0.6);
-  // suspensão
-  const arm = (x0, y0, z0, x1, y1, z1) => { const a = new T.Vector3(x0, y0, z0), b = new T.Vector3(x1, y1, z1); const len = a.distanceTo(b); const g = new T.CylinderGeometry(0.016, 0.016, len, 5); g.translate(0, len / 2, 0); const o = new T.Object3D(); o.position.copy(a); o.lookAt(b); o.rotateX(Math.PI / 2); o.updateMatrix(); parts.push({ geo: g, mat: carbon, matrix: o.matrix }); };
-  for (const sx of [-1, 1]) { arm(sx * 0.3, 0.42, -1.75, sx * 0.72, 0.42, -1.85); arm(sx * 0.3, 0.26, -1.95, sx * 0.72, 0.3, -1.85); arm(sx * 0.45, 0.4, 1.6, sx * 0.68, 0.42, 1.75); arm(sx * 0.45, 0.24, 1.85, sx * 0.68, 0.3, 1.75); }
-  const g = new T.Group();
-  O3.merge(parts).forEach((m) => { m.castShadow = true; m.receiveShadow = true; g.add(m); });
+  const wing = (zLE, y, chord, thick, ang, span, mat, x = 0, camber = 0.05) => prof(O3.airfoil(chord, thick, ang, camber).map(([dz, dy]) => [zLE + dz, y + dy]), span, mat, x, 0.003);
+  // ---- carroceria ----
+  // bico + célula de sobrevivência + capa do motor
+  push(O3.loft([
+    [-2.9, 0.045, 0.2, 0.15, 2.4], [-2.6, 0.08, 0.255, 0.145, 2.6], [-2.2, 0.13, 0.33, 0.15, 2.8], [-1.78, 0.19, 0.44, 0.16, 3],
+    [-1.3, 0.27, 0.54, 0.13, 3.2], [-0.85, 0.36, 0.6, 0.1, 3.4], [-0.3, 0.4, 0.58, 0.085, 3.4], [0.08, 0.41, 0.6, 0.085, 3.2],
+    [0.55, 0.36, 0.76, 0.1, 3], [1.05, 0.27, 0.68, 0.12, 2.8], [1.6, 0.16, 0.55, 0.17, 2.6], [2.1, 0.09, 0.46, 0.23, 2.4], [2.32, 0.05, 0.42, 0.29, 2.2],
+  ], 28, 5), bodyM);
+  // tomada de ar sobre a cabeça do piloto (santantônio), descendo até a capa do motor
+  push(O3.loft([[-0.02, 0.1, 0.96, 0.66, 2.6], [0.18, 0.135, 1.03, 0.62, 2.8], [0.6, 0.12, 0.92, 0.6, 2.8], [1.15, 0.07, 0.76, 0.6, 2.6], [1.5, 0.03, 0.64, 0.58, 2.4]], 20, 5), bodyM);
+  push(new T.CircleGeometry(1, 20), dark, 0, 0.84, -0.035, 0, Math.PI, 0); parts[parts.length - 1].matrix.multiply(new T.Matrix4().makeScale(0.085, 0.095, 1));
+  // laterais (sidepods) com rampa descendente e entrada de ar
+  for (const sx of [-1, 1]) {
+    push(O3.loft([
+      [-0.62, 0.13, 0.57, 0.3, 4, sx * 0.56], [-0.48, 0.19, 0.6, 0.22, 4, sx * 0.56], [-0.1, 0.22, 0.59, 0.15, 3.6, sx * 0.55], [0.45, 0.19, 0.5, 0.12, 3.2, sx * 0.5],
+      [0.95, 0.13, 0.38, 0.12, 3, sx * 0.42], [1.4, 0.06, 0.27, 0.14, 2.6, sx * 0.33],
+    ], 20, 5), bodyM);
+    box(0.24, 0.22, 0.02, dark, sx * 0.56, 0.44, -0.63);                       // boca da entrada de ar
+    prof([[-0.45, 0.13], [-0.45, 0.6], [-0.4, 0.62], [-0.4, 0.13]], 0.02, carbon, sx * 0.79);  // defletor vertical
+  }
+  // abertura do cockpit e encosto de cabeça
+  push(O3.loft([[-0.82, 0.2, 0.615, 0.57, 2.2], [-0.5, 0.245, 0.62, 0.56, 2.4], [-0.1, 0.23, 0.625, 0.56, 2.2], [0.02, 0.12, 0.63, 0.58, 2]], 16, 4), dark);
+  box(0.03, 0.12, 0.6, accent, 0, 0.92, 1.0, -0.35);                         // barbatana
+  box(0.07, 0.045, 0.13, tcamM, 0, 1.06, 0.12);                              // T-cam (preta no 1º carro, amarela no 2º)
+  // assoalho, borda e difusor
+  const fl = new T.Shape(); [[-0.3, -1.3], [-0.72, -0.62], [-0.76, 1.05], [-0.57, 1.2], [-0.55, 2.0], [0.55, 2.0], [0.57, 1.2], [0.76, 1.05], [0.72, -0.62], [0.3, -1.3]].forEach(([x, z], i) => (i ? fl.lineTo(x, -z) : fl.moveTo(x, -z)));
+  const flg = new T.ExtrudeGeometry(fl, { depth: 0.03, bevelEnabled: false }); flg.rotateX(-Math.PI / 2); push(flg, carbon, 0, 0.045, 0);
+  for (const sx of [-1, 1]) { prof([[-0.6, 0.075], [-0.6, 0.11], [1.0, 0.1], [1.0, 0.075]], 0.012, carbon, sx * 0.75); prof([[-1.25, 0.04], [-1.25, 0.07], [-0.6, 0.075], [-0.6, 0.04]], 0.01, carbon, sx * 0.42, 0.003); }
+  box(1.1, 0.012, 0.5, carbon, 0, 0.19, 2.2, -0.42);                         // rampa do difusor
+  for (const x of [-0.5, -0.25, 0, 0.25, 0.5]) prof([[1.95, 0.07], [2.42, 0.33], [2.42, 0.07]], 0.012, carbon, x, 0.002);
+  // ---- asa dianteira (3 elementos, com placas laterais) ----
+  wing(-2.98, 0.085, 0.34, 0.09, 0.05, 1.84, carbon, 0, 0.06);
+  wing(-2.73, 0.135, 0.22, 0.08, 0.28, 1.8, paint, 0, 0.05);
+  wing(-2.58, 0.19, 0.16, 0.08, 0.55, 1.72, accent, 0, 0.04);
+  for (const sx of [-1, 1]) {
+    prof([[-3.0, 0.045], [-3.0, 0.17], [-2.78, 0.26], [-2.48, 0.27], [-2.44, 0.16], [-2.56, 0.045]], 0.016, carbon, sx * 0.925); box(0.02, 0.03, 0.42, accent, sx * 0.925, 0.22, -2.72, -0.12);
+    box(0.02, 0.08, 0.22, carbon, sx * 0.1, 0.14, -2.68, 0.2);              // suportes do bico
+  }
+  // ---- asa traseira, beam wing e luz de chuva ----
+  wing(2.2, 0.82, 0.34, 0.1, 0.16, 1.0, carbon, 0, 0.07);
+  wing(2.5, 0.95, 0.22, 0.1, 0.55, 1.0, paint, 0, 0.05);
+  for (const sx of [-1, 1]) { prof([[2.14, 0.52], [2.14, 0.88], [2.24, 1.03], [2.74, 1.05], [2.76, 0.64], [2.55, 0.46]], 0.018, carbon, sx * 0.51); prof([[2.2, 0.95], [2.26, 1.02], [2.74, 1.04], [2.74, 0.95]], 0.022, paint, sx * 0.51, 0.003); }
+  wing(2.18, 0.4, 0.2, 0.1, 0.2, 0.9, carbon); wing(2.3, 0.48, 0.15, 0.1, 0.45, 0.88, carbon);
+  prof([[2.05, 0.45], [2.4, 0.86], [2.48, 0.86], [2.18, 0.45]], 0.03, carbon);   // pilone ("pescoço de cisne")
+  box(0.12, 0.05, 0.03, redL, 0, 0.32, 2.44);
+  // ---- halo, retrovisores, suspensão ----
+  const halo = new T.TubeGeometry(new T.CatmullRomCurve3([[-0.33, 0.6, 0.0], [-0.31, 0.83, -0.22], [-0.18, 0.9, -0.5], [0, 0.915, -0.6], [0.18, 0.9, -0.5], [0.31, 0.83, -0.22], [0.33, 0.6, 0.0]].map((a) => new T.Vector3(...a))), 28, 0.03, 8, false);
+  push(halo, carbon); push(new T.TubeGeometry(new T.CatmullRomCurve3([new T.Vector3(0, 0.915, -0.6), new T.Vector3(0, 0.83, -0.76), new T.Vector3(0, 0.6, -0.9)]), 10, 0.032, 8, false), carbon);
+  for (const sx of [-1, 1]) {
+    prof([[-0.66, 0.68], [-0.66, 0.75], [-0.56, 0.76], [-0.56, 0.68]], 0.17, paint, sx * 0.5, 0.01);
+    box(0.13, 0.055, 0.004, metal, sx * 0.5, 0.715, -0.556); box(0.03, 0.12, 0.05, carbon, sx * 0.42, 0.64, -0.6, 0, 0, sx * 0.5);
+  }
+  const arm = (a0, a1, r = 0.017, flat = 2.2) => { const a = new T.Vector3(...a0), b = new T.Vector3(...a1); const len = a.distanceTo(b); const g = new T.CylinderGeometry(r, r, len, 6); g.scale(flat, 1, 1); g.translate(0, len / 2, 0); const o = new T.Object3D(); o.position.copy(a); o.lookAt(b); o.rotateX(Math.PI / 2); o.updateMatrix(); parts.push({ geo: g, mat: carbon, matrix: o.matrix }); };
+  for (const sx of [-1, 1]) {
+    arm([sx * 0.2, 0.43, -1.6], [sx * 0.64, 0.45, -1.8]); arm([sx * 0.2, 0.42, -2.0], [sx * 0.64, 0.45, -1.8]);   // braço superior dianteiro
+    arm([sx * 0.18, 0.22, -1.55], [sx * 0.66, 0.24, -1.8]); arm([sx * 0.18, 0.22, -2.05], [sx * 0.66, 0.24, -1.8]); // inferior
+    arm([sx * 0.2, 0.5, -1.7], [sx * 0.62, 0.25, -1.78], 0.015, 1);                                            // pushrod
+    arm([sx * 0.62, 0.32, -1.98], [sx * 0.08, 0.3, -2.05], 0.012, 1);                                         // barra de direção
+    arm([sx * 0.38, 0.42, 1.45], [sx * 0.62, 0.46, 1.6]); arm([sx * 0.38, 0.4, 1.85], [sx * 0.62, 0.46, 1.6]);
+    arm([sx * 0.36, 0.2, 1.4], [sx * 0.64, 0.22, 1.6]); arm([sx * 0.36, 0.2, 1.9], [sx * 0.64, 0.22, 1.6]);
+  }
+  const g = new T.Group(); const body = new T.Group(); g.add(body);
+  O3.merge(parts).forEach((m) => { m.castShadow = true; m.receiveShadow = true; body.add(m); });
   // capacete (separado: some na câmera do cockpit)
   const helmet = new T.Group();
-  const hm = new T.Mesh(new T.SphereGeometry(0.135, 16, 12), accent); hm.position.set(0, 0.79, -0.36); hm.scale.set(1, 1, 1.12);
-  const visor = new T.Mesh(new T.SphereGeometry(0.137, 16, 8, -0.9, 1.8, 1.1, 0.6), dark); visor.position.copy(hm.position); visor.rotation.y = Math.PI; visor.scale.copy(hm.scale);
-  helmet.add(hm, visor); g.add(helmet);
-  // rodas (giram e esterçam); faixa colorida do composto no flanco
+  const hm = new T.Mesh(new T.SphereGeometry(0.135, 18, 14), accent); hm.position.set(0, 0.8, -0.35); hm.scale.set(1, 1, 1.12);
+  const stripe = new T.Mesh(new T.SphereGeometry(0.1365, 18, 6, 0, Math.PI * 2, 1.15, 0.22), paint); stripe.position.copy(hm.position); stripe.scale.copy(hm.scale);
+  const visor = new T.Mesh(new T.SphereGeometry(0.138, 16, 8, -0.9, 1.8, 1.1, 0.55), dark); visor.position.copy(hm.position); visor.rotation.y = Math.PI; visor.scale.copy(hm.scale);
+  helmet.add(hm, stripe, visor); body.add(helmet);
+  // rodas: pneu com flanco arredondado, aro de 18", faixa do composto
   const wheels = [];
-  for (const [x, y, z, r, w, front] of [[-0.8, 0.36, -1.85, 0.36, 0.3, 1], [0.8, 0.36, -1.85, 0.36, 0.3, 1], [-0.78, 0.37, 1.75, 0.37, 0.38, 0], [0.78, 0.37, 1.75, 0.37, 0.38, 0]]) {
-    const steer = new T.Group(); steer.position.set(x, y, z);
-    const spin = new T.Group(); steer.add(spin);
-    const ty = new T.Mesh(new T.CylinderGeometry(r, r, w, 28), tyreM); ty.rotation.z = Math.PI / 2; ty.castShadow = true; spin.add(ty);
-    const rim = new T.Mesh(new T.CylinderGeometry(r * 0.62, r * 0.62, w + 0.012, 18), rimM); rim.rotation.z = Math.PI / 2; spin.add(rim);
+  const tyreM = O3.mat('tyre2', () => new T.MeshPhongMaterial({ color: 0x18181a, shininess: 8, specular: 0x111111 }));
+  const rimM = O3.mat('rim2', () => new T.MeshPhongMaterial({ color: 0x2a2d32, shininess: 120, specular: 0x999999 }));
+  const tyreGeo = (r, w) => { const pts = [[0.235, -w / 2], [0.3, -w / 2], [r - 0.012, -w / 2 + 0.01], [r, -w / 2 + 0.045], [r, w / 2 - 0.045], [r - 0.012, w / 2 - 0.01], [0.3, w / 2], [0.235, w / 2]].map(([a, b]) => new T.Vector2(a, b)); const gg = new T.LatheGeometry(pts, 36); gg.rotateZ(Math.PI / 2); return gg; };
+  for (const [x, z, w, front] of [[-0.79, -1.8, 0.29, 1], [0.79, -1.8, 0.29, 1], [-0.765, 1.6, 0.37, 0], [0.765, 1.6, 0.37, 0]]) {
+    const r = 0.36; const steer = new T.Group(); steer.position.set(x, r, z); const spin = new T.Group(); steer.add(spin);
+    const ty = new T.Mesh(tyreGeo(r, w), tyreM); ty.castShadow = true; spin.add(ty);
+    const wp = [];
+    const rimG = new T.CylinderGeometry(0.235, 0.235, w - 0.02, 24, 1, true); rimG.rotateZ(Math.PI / 2); wp.push({ geo: rimG, mat: rimM, matrix: new T.Matrix4() });
+    const face = new T.CircleGeometry(0.235, 24); face.rotateY(Math.sign(x) * Math.PI / 2); face.translate(Math.sign(x) * (w / 2 - 0.05), 0, 0); wp.push({ geo: face, mat: dark, matrix: new T.Matrix4() });
+    for (let i = 0; i < 10; i++) { const sg = new T.BoxGeometry(0.02, 0.2, 0.03); sg.translate(0, 0.12, 0); sg.rotateX((i / 10) * Math.PI * 2); sg.translate(Math.sign(x) * (w / 2 - 0.035), 0, 0); wp.push({ geo: sg, mat: rimM, matrix: new T.Matrix4() }); }
+    const hub = new T.CylinderGeometry(0.05, 0.05, 0.05, 12); hub.rotateZ(Math.PI / 2); hub.translate(Math.sign(x) * (w / 2 - 0.02), 0, 0); wp.push({ geo: hub, mat: metal, matrix: new T.Matrix4() });
+    O3.merge(wp).forEach((m) => spin.add(m));
     const ringMat = new T.MeshBasicMaterial({ color: 0xffd23b });
-    const ring = new T.Mesh(new T.TorusGeometry(r * 0.8, 0.014, 6, 32), ringMat); ring.rotation.y = Math.PI / 2; ring.position.x = Math.sign(x) * (w / 2 + 0.004); spin.add(ring);
-    const spoke = new T.Mesh(new T.BoxGeometry(w + 0.016, 0.04, r * 1.1), rimM); spin.add(spoke);
+    for (const sd of [-1, 1]) { const ring = new T.Mesh(new T.RingGeometry(0.29, 0.305, 36), ringMat); ring.rotation.y = sd * Math.PI / 2; ring.position.x = sd * (w / 2 + 0.002); spin.add(ring); }
+    // duto de freio e anteparo acima da roda dianteira
+    const duct = new T.Mesh(new T.CylinderGeometry(0.16, 0.16, 0.08, 14), carbon); duct.rotation.z = Math.PI / 2; duct.position.x = -Math.sign(x) * (w / 2 + 0.02); steer.add(duct);
+    if (front) { const deflector = new T.Mesh(new T.TorusGeometry(0.42, 0.008, 4, 16, 1.4), carbon); deflector.rotation.y = Math.PI / 2; deflector.rotation.z = 0.85; steer.add(deflector); }
     g.add(steer); wheels.push({ steer, spin, ring: ringMat, r, front });
   }
-  g.userData = { wheels, helmet, tyre: null, roll: 0 };
+  g.userData = { wheels, helmet, body, tyre: null, roll: 0 };
+  return g;
+};
+
+
+// Safety car: um GT de rua (não um carro de F1), com a barra de luzes no teto
+O3.makeSafetyCar = function () {
+  const T = THREE; const g = new T.Group(); const body = new T.Group(); g.add(body);
+  const paintM = new T.MeshPhongMaterial({ color: 0x9aa0a6, shininess: 110, specular: 0x999999 });
+  const glass = new T.MeshPhongMaterial({ color: 0x0b0e12, shininess: 140, specular: 0xaaaaaa });
+  const parts = []; const push = (geo, mat, x = 0, y = 0, z = 0) => { const m = new T.Matrix4().makeTranslation(x, y, z); parts.push({ geo, mat, matrix: m }); };
+  push(O3.loft([[-2.3, 0.7, 0.62, 0.2, 3], [-2.0, 0.92, 0.72, 0.16, 4], [-0.9, 0.98, 0.82, 0.15, 5], [0.6, 0.98, 0.86, 0.15, 5], [1.9, 0.95, 0.85, 0.17, 4], [2.3, 0.82, 0.8, 0.22, 3]], 28, 5), paintM);
+  push(O3.loft([[-0.95, 0.6, 0.86, 0.8, 3], [-0.6, 0.72, 1.2, 0.8, 4], [0.3, 0.72, 1.22, 0.8, 4], [1.25, 0.6, 0.95, 0.82, 3]], 24, 5), glass);
+  push(new T.BoxGeometry(1.8, 0.06, 0.3), paintM, 0, 0.86, 2.2);
+  const merged = O3.merge(parts); merged.forEach((m) => { m.castShadow = true; body.add(m); });
+  const tyre = new T.MeshPhongMaterial({ color: 0x151517, shininess: 10 }); const rim = new T.MeshPhongMaterial({ color: 0xc0c4c8, shininess: 120 });
+  for (const [x, z] of [[-0.88, -1.45], [0.88, -1.45], [-0.88, 1.4], [0.88, 1.4]]) {
+    const w = new T.Mesh(new T.CylinderGeometry(0.34, 0.34, 0.28, 24), tyre); w.rotation.z = Math.PI / 2; w.position.set(x, 0.34, z); g.add(w);
+    const r = new T.Mesh(new T.CircleGeometry(0.24, 20), rim); r.rotation.y = Math.sign(x) * Math.PI / 2; r.position.set(x + Math.sign(x) * 0.145, 0.34, z); g.add(r);
+  }
+  g.userData = { body, wheels: [] };
   return g;
 };
 
@@ -715,15 +858,16 @@ O3.makeCockpit = function (teamId) {
   const g = new T.Group();
   const carbon = new T.MeshPhongMaterial({ color: 0x0d0e10, shininess: 60, specular: 0x3a3a3a });
   const rubber = new T.MeshLambertMaterial({ color: 0x1b1c1f });
-  const glove = new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: 30 });
+  const glove = new T.MeshPhongMaterial({ color: new T.Color(liv[0]).convertSRGBToLinear(), shininess: 25 }); const gloveD = new T.MeshPhongMaterial({ color: 0x1a1b1e, shininess: 20 });
   const wheel = new T.Group(); wheel.position.set(0, 0.655, -0.62); wheel.rotation.x = -0.3; wheel.scale.setScalar(0.9); g.add(wheel);
   const spinW = new T.Group(); wheel.add(spinW);
   const body = new T.Mesh(new T.BoxGeometry(0.27, 0.15, 0.035), carbon); spinW.add(body);
   const top = new T.Mesh(new T.BoxGeometry(0.2, 0.03, 0.035), carbon); top.position.y = 0.09; spinW.add(top);
   for (const sx of [-1, 1]) {
     const grip = new T.Mesh(new T.BoxGeometry(0.06, 0.17, 0.06), rubber); grip.position.set(sx * 0.165, -0.005, 0.005); grip.rotation.z = sx * 0.08; spinW.add(grip);
-    const hand = new T.Mesh(new T.BoxGeometry(0.075, 0.1, 0.07), glove); hand.position.set(sx * 0.17, 0.01, 0.03); spinW.add(hand);
-    const thumb = new T.Mesh(new T.BoxGeometry(0.03, 0.03, 0.05), glove); thumb.position.set(sx * 0.135, 0.045, 0.045); spinW.add(thumb);
+    const hand = new T.Mesh(new T.SphereGeometry(0.04, 14, 10), glove); hand.scale.set(0.95, 1.35, 1.05); hand.position.set(sx * 0.168, 0.0, 0.03); spinW.add(hand);
+    const cuff = new T.Mesh(new T.CylinderGeometry(0.036, 0.04, 0.06, 12), gloveD); cuff.rotation.x = Math.PI / 2; cuff.position.set(sx * 0.17, -0.005, 0.075); spinW.add(cuff);
+    const thumb = new T.Mesh(new T.CylinderGeometry(0.012, 0.013, 0.045, 8), glove); thumb.position.set(sx * 0.142, 0.038, 0.02); thumb.rotation.x = Math.PI / 2; spinW.add(thumb);
     const paddle = new T.Mesh(new T.BoxGeometry(0.06, 0.08, 0.008), carbon); paddle.position.set(sx * 0.1, 0.02, -0.03); spinW.add(paddle);
   }
   // display
@@ -768,34 +912,92 @@ O3.frame = function (dists, focusId) {
   const live = R.cars.map((c) => ({ c, d: dists[c.id], pit: c._inPit })).filter((o) => o.d !== undefined);
   for (const o of live) {
     if (o.pit) {
-      const k = o.c._pitK || 0; const box = 0.6;
+      const k = o.c._pitK || 0; const ti = Math.max(0, S.teams.findIndex((t) => t.id === o.c.team)); const box = 0.3 + 0.5 * ti / Math.max(1, S.teams.length - 1); // cada equipe na sua garagem
       const prog = k < 0.55 ? box * k / 0.55 : k < 0.66 ? box : box + (1 - box) * (k - 0.66) / 0.34;
       o.d = pitIn + pitSpan * prog; o.pitLat = pitLat * Math.max(0, Math.min(1, prog / 0.15, (1 - prog) / 0.15));
     }
   }
-  const onTrack = live.filter((o) => !o.pit).sort((a, b) => b.d - a.d);
-  // carros colados (menos de ~6 m) vão para o lado, como numa disputa; ninguém é empurrado para trás
-  // até 5 carros lado a lado (largura toda da pista): no mesmo "trilho" sempre há 5 carros de distância
-  const LANES = [0, 1, -1, 2, -2]; const laneW = (W.track().id && O3.STREET.includes(tid) ? 2.0 : 2.5);
-  let prevD = null, kk = 0;
+  const onTrack = live.filter((o) => !o.pit);
+  // ---- posição lateral com "física" de contato ----
+  // cada carro segue a trajetória ideal (por fora na entrada, ápice por dentro, abre na saída) com um
+  // desvio pessoal; quando dois carros se aproximam, um vai para o lado do outro de forma progressiva
+  // (sai do vácuo), e nunca ocupam o mesmo espaço: se não couber lado a lado, o de trás fica atrás.
+  const { wR, wL, line } = O3.r;
+  const dtSim = dt * (UI.speed || 0);
+  O3.pers = O3.pers || {}; O3.side = O3.side || {};
+  const bound = (o, lat) => (o.pit ? o.pitLat : U.clamp(lat, -(wL(o.j) - 1.12), wR(o.j) - 1.12));
+  for (const o of live) if (o.pit) { o.j = at(o.d).j; o.lat = o.pitLat; }
   for (const o of onTrack) {
-    if (prevD !== null && (prevD - o.d) * L < 6.5) kk++; else kk = 0;
-    prevD = o.d;
-    let target = LANES[kk % 5] * laneW;
+    o.j = at(o.d).j; const id = o.c.id;
+    if (O3.pers[id] === undefined) O3.pers[id] = (Math.random() - 0.5) * 0.9;
+    let target = line[o.j] * 0.85 + O3.pers[id];
     if (R.lap === 0) target = (o.c.grid % 2 ? -1.8 : 1.8); // grid escalonado
-    if (O3.r.wR) { const jj = at(o.d).j; target = U.clamp(target, -(O3.r.wL(jj) - 1.3), O3.r.wR(jj) - 1.3); } // largura real da pista ali
-    const cur = O3.lat[o.c.id];
-    O3.lat[o.c.id] = cur === undefined || R.lap === 0 ? target : cur + (target - cur) * ease(Math.min(40, 1.1 * Math.max(2, UI.speed || 0)));
+    if (o.c.dnf) target = (O3.lat[id] || 0) >= 0 ? 99 : -99; // carro quebrado encosta no canto
+    const cur = O3.lat[id];
+    o.lat = bound(o, cur === undefined ? target : cur + (target - cur) * (1 - Math.exp(-(o.c.dnf ? 0.8 : 1.4) * dtSim)));
   }
+  const CW = 2.35, LEN = 6.0, FAR = 14; // largura do carro + folga; comprimento; distância em que começa a abrir
+  const smooth = (x) => { const t = U.clamp((x - LEN) / (FAR - LEN), 0, 1); return 1 - t * t * (3 - 2 * t); };
+  // distância real entre os dois: por dentro da curva o caminho é mais curto
+  const wpos = (d, lat) => { const q = at(d, 0); return [q.x - q.tz * lat, q.z + q.tx * lat]; };
+  const arc = (A, B) => { // medida real no mundo (na linha média dos dois), não ao longo do eixo da pista
+    if (A.pit || B.pit) return 1; const dd = Math.abs(((((A.d - B.d) % 1) + 1.5) % 1) - 0.5) * L; if (dd < 0.3) return 1;
+    const lt = (A.lat + B.lat) / 2, a = wpos(A.d, lt), b = wpos(B.d, lt); return U.clamp(Math.hypot(a[0] - b[0], a[1] - b[1]) / dd, 0.1, 2); };
+  const all = live.filter((o) => o.lat !== undefined && !(o.c.dnf && R.lap - o.c.laps > 1));
+  const sides = {}; const sgap = (A, B) => ((((A.d - B.d) % 1) + 1.5) % 1 - 0.5) * L * arc(A, B);
+  for (let pass = 0; pass < 3; pass++) {
+    const pairs = [];
+    for (let i = 0; i < all.length; i++) for (let k = i + 1; k < all.length; k++) {
+      let A = all[i], B = all[k]; if (A.c.id > B.c.id) [A, B] = [B, A];
+      const ds = sgap(A, B); if (Math.abs(ds) >= FAR) continue;
+      const key = A.c.id + '|' + B.c.id; const diff = B.lat - A.lat; let sd = sides[key] ?? O3.side[key];
+      // lado de cada um: só fica "travado" enquanto um está encostado no outro; antes disso vale a posição real
+      if (sd === undefined || (Math.abs(ds) >= LEN && Math.abs(diff) > 0.25)) {
+        const back = ds > 0 ? B : A, front = ds > 0 ? A : B; // quem vem atrás escolhe o lado com mais espaço
+        sd = Math.abs(diff) > 0.25 ? Math.sign(diff) : (back === B ? 1 : -1) * (wR(front.j) - front.lat > wL(front.j) + front.lat ? 1 : -1);
+      }
+      sides[key] = sd; pairs.push({ A, B, ds, sd, req: CW * smooth(Math.abs(ds)) });
+    }
+    for (let it = 0; it < 6; it++) for (const q of pairs) {
+      const gap = (q.B.lat - q.A.lat) * q.sd; if (gap >= q.req) continue;
+      const wa = q.A.pit ? 0 : q.A.c.dnf ? 0.1 : 1, wb = q.B.pit ? 0 : q.B.c.dnf ? 0.1 : 1; if (!wa && !wb) continue; const need = q.req - gap;
+      q.A.lat = bound(q.A, q.A.lat - q.sd * need * wa / (wa + wb)); q.B.lat = bound(q.B, q.B.lat + q.sd * need * wb / (wa + wb));
+    }
+    for (const q of pairs.sort((x, y) => Math.abs(x.ds) - Math.abs(y.ds))) { // sem espaço lateral: o de trás segura atrás
+      const ds = sgap(q.A, q.B);
+      if (Math.abs(q.B.lat - q.A.lat) >= CW - 0.08 || Math.abs(ds) >= LEN) continue;
+      let back = ds > 0 ? q.B : q.A; if (back.pit && !(q.A.pit && q.B.pit)) back = back === q.A ? q.B : q.A;
+      back.d -= (LEN + 0.05 - Math.abs(ds)) / (L * arc(q.A, q.B));
+    }
+  }
+  // varredura final da frente para trás: quem não cabe ao lado fica atrás de quem está na frente (resolve filas inteiras)
+  { const trk = all.filter((o) => !o.pit); const ds0 = trk.map((o) => o.d).sort((x, y) => x - y); let ref = 0, big = -1;
+    for (let i = 0; i < ds0.length; i++) { const nx = ds0[(i + 1) % ds0.length], g = (nx - ds0[i] + 1) % 1 || 1; if (g > big) { big = g; ref = nx; } }
+    const key = (o) => (o.d - ref + 2) % 1; trk.sort((x, y) => key(y) - key(x));
+    for (let i = 1; i < trk.length; i++) { const o = trk[i];
+      for (let j = 0; j < i; j++) { const f = trk[j]; const sc0 = arc(f, o); const gm = (key(f) - key(o)) * L * sc0;
+        if (gm >= 0 && gm < LEN && Math.abs(f.lat - o.lat) < CW - 0.08) o.d -= (LEN + 0.05 - gm) / (L * sc0); } } }
+  O3.side = sides;
+  for (const o of onTrack) O3.lat[o.c.id] = o.lat;
   for (const o of live) if (o.pit) O3.lat[o.c.id] = o.pitLat;
   // carros
   const camPos = camera.position;
   for (const o of live) {
     const c = o.c;
-    if (!O3.cars[c.id]) { O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color); scene.add(O3.cars[c.id]); }
-    const m = O3.cars[c.id]; const p = at(o.d, O3.lat[c.id] || 0);
+    if (!O3.cars[c.id]) { const mates = R.cars.filter((x) => x.team === c.team).map((x) => String(x.id)).sort(); O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color, { tcam: mates.indexOf(String(c.id)) === 1 }); scene.add(O3.cars[c.id]); }
+    const m = O3.cars[c.id]; const lat = O3.lat[c.id] || 0; const p0 = at(o.d, 0); const p = { x: p0.x - p0.tz * lat, z: p0.z + p0.tx * lat, tx: p0.tx, tz: p0.tz };
     const prevD = m.userData.lastD;
-    m.position.set(p.x, 0, p.z); m.rotation.y = Math.atan2(-p.tx, -p.tz);
+    // guinada: o carro aponta para onde está indo (inclui a troca de faixa)
+    { const ud0 = m.userData; const tr0 = prevD === undefined ? 0 : ((o.d - prevD + 1.5) % 1 - 0.5) * L;
+      if (tr0 > 0.3 && tr0 < 200 && ud0.lastLat !== undefined) ud0.slip = (ud0.slip || 0) + (U.clamp((lat - ud0.lastLat) / tr0, -0.08, 0.08) - (ud0.slip || 0)) * ease(8);
+      ud0.lastLat = lat; const k = ud0.slip || 0;
+      m.position.set(p.x, 0, p.z); m.rotation.y = Math.atan2(-(p.tx - p.tz * k), -(p.tz + p.tx * k));
+      // arfagem (freada abaixa o bico) e rolagem (carroceria inclina para fora da curva)
+      const vv = (dd) => O3.speedAt(prof, dd); const v0 = vv(o.d); const acc = (vv(o.d + 6 / L) ** 2 - vv(o.d - 6 / L) ** 2) / 24;
+      const lat_g = v0 * v0 * (O3.r.kap ? O3.r.kap[p0.j] : 0); const moving = R.lap > 0 && !c.dnf && !o.pit;
+      ud0.pitch = (ud0.pitch || 0) + ((moving ? U.clamp(acc, -50, 15) * 0.00045 : 0) - (ud0.pitch || 0)) * ease(6);
+      ud0.roll = (ud0.roll || 0) + ((moving ? U.clamp(lat_g, -50, 50) * 0.0004 : 0) - (ud0.roll || 0)) * ease(6);
+      if (ud0.body) { ud0.body.rotation.x = ud0.pitch; ud0.body.rotation.z = ud0.roll; ud0.body.position.y = -Math.abs(ud0.roll) * 0.3; } }
     m.visible = !(c.dnf && R.lap - c.laps > 1);
     // rodas: giro, esterço e cor do composto
     const ud = m.userData; let travel = prevD === undefined ? 0 : ((o.d - prevD + 1.5) % 1 - 0.5) * L;
@@ -806,13 +1008,13 @@ O3.frame = function (dists, focusId) {
     for (const wh of ud.wheels) { wh.spin.rotation.x -= travel / wh.r; if (wh.front) wh.steer.rotation.y = -ud.steer * 0.5; }
     if (ud.tyre !== c.tyre) { ud.tyre = c.tyre; ud.wheels.forEach((wh) => wh.ring.color.setHex(O3.TYRE_COLOR[c.tyre] || 0xffffff)); }
     const far = Math.hypot(p.x - camPos.x, p.z - camPos.z) > 90;
-    m.children.forEach((ch) => { if (ch.isMesh) ch.castShadow = !far; });
+    (m.userData.body || m).children.forEach((ch) => { if (ch.isMesh) ch.castShadow = !far; });
   }
   // safety car à frente do líder
   const sc = R.sc && R.sc.type === 'SC';
   if (sc && !O3.scCar) {
-    O3.scCar = O3.makeCar('sc', '#c8ccd2');
-    const bar = new T.Mesh(new T.BoxGeometry(0.9, 0.1, 0.2), new T.MeshBasicMaterial({ color: 0xffa000 })); bar.position.set(0, 1.12, 0.2); O3.scCar.add(bar); O3.scCar.userData.bar = bar; scene.add(O3.scCar);
+    O3.scCar = O3.makeSafetyCar();
+    const bar = new T.Mesh(new T.BoxGeometry(0.9, 0.1, 0.2), new T.MeshBasicMaterial({ color: 0xffa000 })); bar.position.set(0, 1.26, -0.1); bar.scale.set(1.3, 1, 1); O3.scCar.add(bar); O3.scCar.userData.bar = bar; scene.add(O3.scCar);
   }
   if (O3.scCar) {
     O3.scCar.visible = !!sc;
@@ -827,14 +1029,14 @@ O3.frame = function (dists, focusId) {
     const fwd = new T.Vector3(); car.getWorldDirection(fwd); fwd.negate(); // frente do carro (-Z local)
     if (mode === 'onboard') {
       if (!O3.cock || O3.cock.team !== focus.c.team || O3.cock.parent !== car) {
-        if (O3.cock && O3.cock.parent) O3.cock.parent.remove(O3.cock.rig.group);
-        const rig = O3.makeCockpit(focus.c.team); car.add(rig.group); O3.cock = { rig, team: focus.c.team, parent: car };
+        if (O3.cock && O3.cock.rig.group.parent) O3.cock.rig.group.parent.remove(O3.cock.rig.group);
+        const rig = O3.makeCockpit(focus.c.team); (car.userData.body || car).add(rig.group); O3.cock = { rig, team: focus.c.team, parent: car };
       }
       O3.cock.rig.group.visible = true; car.userData.helmet.visible = false;
-      const eye = new T.Vector3(0, 0.845, -0.29); car.localToWorld(eye);
+      const B = car.userData.body || car; B.updateMatrixWorld(); const eye = new T.Vector3(0, 0.845, -0.29); B.localToWorld(eye);
       const v = O3.speedAt(prof, focus.d) * (focus.c.last && R.lap > 0 ? prof.lapTime / focus.c.last : 0);
       eye.y += Math.sin(now / 23) * 0.0025 * Math.min(1, v / 60);
-      camera.position.copy(eye); camera.quaternion.copy(car.quaternion);
+      camera.position.copy(eye); B.getWorldQuaternion(camera.quaternion);
       camera.rotateY(-(car.userData.steer || 0) * 0.45); camera.rotateX(-0.11); camera.fov = 72;
       // volante e luzes
       const rig = O3.cock.rig; rig.spinW.rotation.z = -(car.userData.steer || 0) * 2.4;
