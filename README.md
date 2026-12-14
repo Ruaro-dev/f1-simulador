@@ -84,7 +84,9 @@ Cenário 3D (`js/themes.js`): cada circuito tem horário (dia, nublado, entardec
 Relevo e cenário reais (`js/terrain/`, um arquivo por circuito):
 - Altimetria da pista: altura medida pelos carros na telemetria pública da F1 compilada por [TracingInsights](https://github.com/TracingInsights) (Apache 2.0, ver `LICENSE-telemetria-tracinginsights.md`). É a mediana das voltas mais rápidas da classificação, alinhada ao traçado (desvio de 2 a 7 m). Ex.: Spa tem 102 m de desnível, Red Bull Ring 63 m, Interlagos 43 m e Mônaco 42 m.
 - Terreno ao redor: modelo de elevação [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen/AWS Open Data), ver `LICENSE-cenario.md`.
-- Túneis (Mônaco, com o hotel por cima; Madri; Singapura) e pontes e passarelas que cruzam por cima da pista: vias marcadas como túnel ou ponte no mapa, nos trechos onde passam.
+- Túnel de Mônaco (com o hotel por cima) e pontes, viadutos e passarelas que cruzam por cima da pista, seguindo o traçado da via no mapa, com rampas de acesso.
+- Muros, guard-rails e alambrados: os do mapa, na distância real da pista, onde estão mapeados (Spa, COTA, Áustria, Montreal, México, Bahrein, Suzuka e outros, em parte da volta); no resto, genéricos.
+- Prédios: fachada conforme o tipo (casa, vidro, galpão, apartamentos) e telhado do mapa quando há; senão, o costume do lugar (telha nas casas europeias e americanas, laje no Oriente Médio).
 - Arquibancadas, prédio dos boxes e caixas de brita: os do mapa, quando existem (aí as genéricas não são desenhadas, e a pit lane fica do lado do prédio real).
 - Prédios (com altura), lagos, mar, rios, matas e árvores: [Overture Maps](https://overturemaps.org/), com dados do © [OpenStreetMap](https://www.openstreetmap.org/copyright) e colaboradores (ODbL), ver `LICENSE-cenario.md`.
 
