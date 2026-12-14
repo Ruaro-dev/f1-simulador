@@ -11,9 +11,15 @@
 // city: { dist, count, h: [min, max], colors } prédios ao redor
 // kerb: cores da zebra (2 ou 3; kerbRect: retângulos de tamanhos variados); kerbExit: faixa extra na saída; sausage: cores da
 // "salsicha" das chicanes (padrão amarelo e preto); sausageExit: salsichas também nas saídas; armco: guard-rail em toda a volta
+// wallGap: [m até o muro nas retas, m do lado de fora das curvas]; fenceAll: tela alta com topo inclinado em toda a volta;
+// wallLine: faixa pintada no pé do muro; wallAds: placas do muro [fundo, letra, texto]; laneDash: tracejado de via pública;
+// lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
+// stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
 // marks: marcos { type, at: fração da volta, side: +1 direita / -1 esquerda (sentido da corrida), off: metros }
 DATA.THEMES = {
-  aus: { time: 'day', ground: '#4e8a3a', grass: ['#4f8f3b', '#5a9a43'], runoff: 'gravel', trees: 'decid', treeDensity: 0.8, lake: true, crowd: ['#ffffff', '#ffd400', '#1e4fa8'],
+  aus: { kerb: ['#00843d', '#ffcd00'], wallGap: [4.5, 15], fenceAll: true, wallLine: '#f2c200', laneDash: true, lamps: true, palmWater: 40,
+    wallAds: [['#1d1f4f', '#ffffff', 'MELBOURNE'], ['#1d1f4f', '#ffffff', 'ALBERT PARK'], ['#0b5d3b', '#e2c57a', 'PADDOCK MANAGER'], ['#1d1f4f', '#ffffff', 'AUSTRALIA']],
+    banners: { at: [0.982, 0.006], bg: '#1d1f4f', txt: 'MELBOURNE', sub: 'Australia' }, stands: true, standRoof: '#eef0f2', treeScale: 1.9, fogFar: 6500, time: 'day', ground: '#46763a', grass: ['#457a35', '#4e863c'], runoff: 'gravel', trees: 'decid', treeDensity: 0.8, lake: true, crowd: ['#ffffff', '#ffd400', '#1e4fa8'],
     city: { dir: 'N', dist: 3200, count: 60, h: [40, 220], colors: ['#9aa4b0', '#c3c9d1', '#6f7a88'] } },
   chn: { time: 'overcast', ground: '#5a8740', grass: ['#5b8a42', '#659449'], runoff: 'asphalt', trees: 'shrub', treeDensity: 0.3, crowd: ['#d71920', '#ffd400', '#ffffff'],
     marks: [{ type: 'wings', at: 0.995, side: -1, off: 60 }], city: { dist: 2200, count: 40, h: [30, 120], colors: ['#a8adb4', '#8c939c'] } },
