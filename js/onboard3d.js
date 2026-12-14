@@ -258,7 +258,13 @@ O3.textures = function (th) {
   });
   tex.concrete = O3.canvasTex(128, 32, (g, w, h) => { O3.noise(g, w, h, '#b9bcc0', 0.18, 1500); g.fillStyle = 'rgba(0,0,0,.25)'; g.fillRect(0, h - 3, w, 3); });
   const kc = th.kerb || ['#d6121a', '#f4f4f4'];
-  tex.kerb = O3.canvasTex(64, 128, (g, w, h) => { g.fillStyle = kc[0]; g.fillRect(0, 0, w, h / 2); g.fillStyle = kc[1]; g.fillRect(0, h / 2, w, h / 2); for (let y = 0; y < h; y += 8) { g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(0, y, w, 2); g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(0, y + 2, w, 1); } g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(w - 6, 0, 6, h); O3.noise(g, 0, 0, '#000', 0, 0); });
+  const kerbTex = (cols, rect) => O3.canvasTex(64, 128, (g, w, h) => {
+    if (rect) { let y = 0, k = 0; const seq = [10, 22, 14, 30, 12, 18, 22]; while (y < h) { const l = seq[k % seq.length]; g.fillStyle = cols[k % cols.length]; g.fillRect(0, y, w, l); y += l; k++; } }
+    else { const n = cols.length; cols.forEach((c, i) => { g.fillStyle = c; g.fillRect(0, (i * h) / n, w, h / n); }); }
+    for (let y = 0; y < h; y += 8) { g.fillStyle = 'rgba(0,0,0,.14)'; g.fillRect(0, y, w, 2); g.fillStyle = 'rgba(255,255,255,.1)'; g.fillRect(0, y + 2, w, 1); } g.fillStyle = 'rgba(0,0,0,.3)'; g.fillRect(w - 6, 0, 6, h); });
+  tex.kerbExit = th.kerbExit ? kerbTex(th.kerbExit) : null;
+  tex.sausage = O3.canvasTex(32, 64, (g, w, h) => { const c = th.sausage || ['#ffd400', '#1a1a1a']; g.fillStyle = c[0]; g.fillRect(0, 0, w, h); g.fillStyle = c[1]; for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 4); });
+  tex.kerb = kerbTex(kc, th.kerbRect);
   const gc = th.grass || [th.ground, th.ground];
   tex.grass = O3.canvasTex(512, 512, (g, w, h) => {
     g.fillStyle = gc[0]; g.fillRect(0, 0, w, h); g.globalAlpha = 0.55; for (let i = 1; i < 8; i += 2) { g.fillStyle = gc[1]; g.fillRect(0, i * h / 8, w, h / 8); } g.globalAlpha = 1;
@@ -569,10 +575,28 @@ O3.build = function (tid) {
   ribbon((j) => wR(j) - 0.4, (j) => wR(j) - 0.15, 0.03, 0.03, white, 50); ribbon((j) => -wL(j) + 0.15, (j) => -wL(j) + 0.4, 0.03, 0.03, white, 50);
   const kerbMat = lam({ map: tex.kerb, side: T.DoubleSide });
   const kerbSide = lam({ color: 0x2a2a2e, side: T.DoubleSide });
-  runs(isCorner, (a, b) => {
-    ribbon(wR, (j) => wR(j) + 1.5, 0.03, 0.1, kerbMat, 4, a, b); ribbon((j) => -wL(j) - 1.5, (j) => -wL(j), 0.1, 0.03, kerbMat, 4, a, b);
-    ribbon((j) => wR(j) + 1.5, (j) => wR(j) + 1.5, 0.1, 0.0, kerbSide, 4, a, b); ribbon((j) => -wL(j) - 1.5, (j) => -wL(j) - 1.5, 0.0, 0.1, kerbSide, 4, a, b);
-  });
+  // zebras como na F1: por dentro no ápice (onde a velocidade é mínima) e por fora na saída da curva;
+  // nas chicanes, "salsicha" elevada atrás da zebra de dentro para ninguém cortar caminho
+  const vmin = new Float32Array(N); { const wv = Math.max(2, Math.round(70 / ds3)); for (let i = 0; i < N; i++) { let m = 1e9; for (let d = -wv; d <= wv; d += 2) m = Math.min(m, vAt((i + d + N) % N)); vmin[i] = m; } }
+  const apex = (i) => isCorner(i) && vAt(i) <= vmin[i] + 5;
+  const exitZ = (i) => isCorner(i) && vAt((i + 4) % N) > vAt(i) && vAt(i) < vmin[i] + 22;
+  const kerbOn = (sd) => (i) => (apex(i) && outerSide(i) === -sd) || (exitZ(i) && outerSide(i) === sd);
+  const kerbW = 1.5;
+  runs(kerbOn(1), (a, b) => { ribbon(wR, (j) => wR(j) + kerbW, 0.03, 0.1, kerbMat, 4, a, b); ribbon((j) => wR(j) + kerbW, (j) => wR(j) + kerbW, 0.1, 0.0, kerbSide, 4, a, b); });
+  runs(kerbOn(-1), (a, b) => { ribbon((j) => -wL(j) - kerbW, (j) => -wL(j), 0.1, 0.03, kerbMat, 4, a, b); ribbon((j) => -wL(j) - kerbW, (j) => -wL(j) - kerbW, 0.0, 0.1, kerbSide, 4, a, b); });
+  if (tex.kerbExit) { const exM = lam({ map: tex.kerbExit, side: T.DoubleSide }); // faixa extra na saída (México: amarelo fluorescente)
+    runs((i) => exitZ(i) && outerSide(i) > 0, (a, b) => ribbon((j) => wR(j) + kerbW, (j) => wR(j) + kerbW + 1.5, 0.025, 0.025, exM, 4, a, b));
+    runs((i) => exitZ(i) && outerSide(i) < 0, (a, b) => ribbon((j) => -wL(j) - kerbW - 1.5, (j) => -wL(j) - kerbW, 0.025, 0.025, exM, 4, a, b)); }
+  { // salsichas: nas chicanes (curvas lentas para lados opostos a menos de 90 m), por dentro; na Áustria também nas saídas
+    const sp = []; const near = Math.round(90 / ds3);
+    for (let i = 0; i < N; i += 2) { if (!apex(i) || vAt(i) > 45) continue; const sd = -outerSide(i);
+      let chic = false; for (let d = 8; d <= near && !chic; d += 4) for (const q of [(i + d) % N, (i - d + N) % N]) if (apex(q) && -outerSide(q) === -sd && vAt(q) < 50) chic = true;
+      if (chic) sp.push([i, sd, sd > 0 ? wR(i) + kerbW + 0.5 : -(wL(i) + kerbW + 0.5)]);
+      if (th.sausageExit) { const e = (i + Math.round(40 / ds3)) % N; const so = outerSide(e); if (exitZ(e)) sp.push([e, so, so > 0 ? wR(e) + kerbW + 0.5 : -(wL(e) + kerbW + 0.5)]); } }
+    if (sp.length) { const sg = new T.CylinderGeometry(0.28, 0.28, 3.6, 10, 1, false, 0, Math.PI); sg.rotateZ(Math.PI / 2); sg.rotateY(Math.PI / 2);
+      const im = new T.InstancedMesh(sg, lam({ map: tex.sausage }), sp.length * 2); const mm = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(); let n = 0;
+      for (const [i, , lat] of sp) for (const off of [0, 3.8]) { const d = (i + off / ds3) / N; const p = at(d, lat); const j = Math.floor(((d % 1) + 1) % 1 * N) % N; e.set(0, Math.atan2(p.tx, p.tz), 0); q.setFromEuler(e); mm.compose(new T.Vector3(p.x, trY[j], p.z), q, new T.Vector3(1, 1, 1)); im.setMatrixAt(n++, mm); }
+      im.count = n; im.userData.noElev = true; scene.add(im); } }
 
   // muros: recuam onde outro trecho da pista passa perto
   const runoff = street ? 2.6 : 12;
@@ -598,6 +622,7 @@ O3.build = function (tid) {
     for (let j = 0; j < N; j++) { const m = Math.floor((j / N) * RW.M) % RW.M; const base = sd > 0 ? wR(j) : wL(j);
       if (w[m] > 0) { arr[j] = Math.max(base + 0.8, (w[m] % 10000) / 10); wKind[sd][j] = Math.floor(w[m] / 10000); }
       if (f[m] > 0) fLat[sd][j] = f[m] / 10; } }
+  if (th.armco) for (const sd of [1, -1]) for (let j = 0; j < N; j++) if (!wKind[sd][j]) wKind[sd][j] = 2; // Mônaco: guard-rail por toda a volta
   const realFence = { 1: fLat[1].filter((v) => v > 0).length > N * 0.2, '-1': fLat[-1].filter((v) => v > 0).length > N * 0.2 };
   const wallP = (j) => allow[1][j], wallN = (j) => -allow[-1][j];
   // escape: asfalto (com faixas pintadas, se houver) ou brita do lado de fora das curvas

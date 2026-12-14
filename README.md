@@ -86,6 +86,7 @@ Relevo e cenário reais (`js/terrain/`, um arquivo por circuito):
 - Terreno ao redor: modelo de elevação [Terrain Tiles](https://registry.opendata.aws/terrain-tiles/) (Mapzen/AWS Open Data), ver `LICENSE-cenario.md`.
 - Túnel de Mônaco (com o hotel por cima) e pontes, viadutos e passarelas que cruzam por cima da pista, seguindo o traçado da via no mapa, com rampas de acesso.
 - Muros, guard-rails e alambrados: os do mapa, na distância real da pista, onde estão mapeados (Spa, COTA, Áustria, Montreal, México, Bahrein, Suzuka e outros, em parte da volta); no resto, genéricos.
+- Zebras como na F1: por dentro no ápice e por fora na saída, com "salsichas" nas chicanes. Cores pesquisadas por circuito: laranja e branco em Zandvoort, verde-branco-vermelho em Monza, verde e amarelo em Interlagos, faixa amarelo-fluorescente na saída e salsicha vermelha no México, salsichas nas saídas na Áustria, guard-rail em toda a volta de Mônaco; nos demais, vermelho e branco.
 - Prédios: fachada conforme o tipo (casa, vidro, galpão, apartamentos) e telhado do mapa quando há; senão, o costume do lugar (telha nas casas europeias e americanas, laje no Oriente Médio).
 - Arquibancadas, prédio dos boxes e caixas de brita: os do mapa, quando existem (aí as genéricas não são desenhadas, e a pit lane fica do lado do prédio real).
 - Prédios (com altura), lagos, mar, rios, matas e árvores: [Overture Maps](https://overturemaps.org/), com dados do © [OpenStreetMap](https://www.openstreetmap.org/copyright) e colaboradores (ODbL), ver `LICENSE-cenario.md`.
