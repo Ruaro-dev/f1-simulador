@@ -622,6 +622,10 @@ G.endSeason = function () {
   // registro
   S.results.push({ season: S.season, champion: champ && champ.name, constructors: st.map((t) => ({ id: t.id, name: t.name, points: t.points })), myPos: pos });
   st.forEach((t, i) => { t.expect = U.clamp(Math.round((2 * (i + 1) + t.expect) / 3), 1, S.teams.length); t.prevPos = i + 1; t.atr = G.atrFor(i + 1) * (t.id === me.id ? atrPen : 1); t.history.push({ season: S.season, pos: i + 1, points: t.points }); t.revenue = t.sponsors + t.owner + G.prizeFor(i + 1); });
+  // a diretoria cobra evolução: quem não superou a meta precisa ganhar ao menos uma posição
+  // (sem isso, terminar sempre em último virava "meta cumprida" e a confiança subia até 100)
+  me.expect = U.clamp(Math.min(me.expect, pos >= me.expect ? pos - 1 : pos), 1, S.teams.length);
+  report.push(`Meta da diretoria para ${S.season + 1}: <b>${U.ord(me.expect)}</b> no campeonato de construtores.`);
   // novo carro
   const nextSeason = S.season + 1;
   const newRegs = (nextSeason - S.regsStart) % DATA.RULES.regsCycle === 0;

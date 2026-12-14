@@ -1,7 +1,8 @@
 // Vista 3D da corrida (onboard e perseguição) sobre o traçado real.
 // Também calcula o perfil de velocidade de cada pista, usado pelo mapa 2D e pelo 3D.
 const O3 = { mode: '2d', ready: false, loading: false, failed: false, trackId: null, cars: {}, lat: {}, camPos: null, camLook: null };
-O3.LIB = 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js';
+// three.js r128: cópia local em vendor/ (funciona sem internet); a CDN fica de reserva
+O3.LIB = ['vendor/three/three.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'];
 O3.STREET = ['mon', 'sgp', 'aze', 'lvg', 'sau', 'mia', 'mad', 'can'];
 
 // ---------- Perfil de velocidade (curvatura → velocidade, com frenagem e aceleração limitadas) ----------
@@ -92,16 +93,18 @@ O3.scUpdate = function (dists, prof, R, dtSim) {
   return st;
 };
 
-O3.FX_BASE = 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/';
+O3.FX_BASE = ['vendor/three/examples/js/', 'https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/'];
 O3.FX_LIBS = ['shaders/CopyShader.js', 'shaders/LuminosityHighPassShader.js', 'shaders/FXAAShader.js', 'shaders/GammaCorrectionShader.js',
   'postprocessing/EffectComposer.js', 'postprocessing/RenderPass.js', 'postprocessing/ShaderPass.js', 'postprocessing/UnrealBloomPass.js'];
 O3.script = (src) => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error(src)); document.head.appendChild(s); });
+// tenta cada endereço em ordem (cópia local primeiro, depois a CDN)
+O3.scriptAny = (srcs) => srcs.reduce((p, src) => p.catch(() => O3.script(src)), Promise.reject(new Error('start')));
 O3.load = function () {
   if (window.THREE && O3._fxTried) return Promise.resolve();
   if (O3._loadP) return O3._loadP;
-  O3._loadP = (window.THREE ? Promise.resolve() : O3.script(O3.LIB)).then(async () => {
+  O3._loadP = (window.THREE ? Promise.resolve() : O3.scriptAny(O3.LIB)).then(async () => {
     // efeitos de imagem (brilho das luzes e antisserrilhado); sem eles o 3D funciona do mesmo jeito
-    try { for (const f of O3.FX_LIBS) await O3.script(O3.FX_BASE + f); O3.fx = !!(THREE.EffectComposer && THREE.UnrealBloomPass); } catch (e) { O3.fx = false; }
+    try { for (const f of O3.FX_LIBS) await O3.scriptAny(O3.FX_BASE.map((b) => b + f)); O3.fx = !!(THREE.EffectComposer && THREE.UnrealBloomPass); } catch (e) { O3.fx = false; }
     O3._fxTried = true;
   });
   return O3._loadP;

@@ -2,7 +2,7 @@
 
 Jogo de navegador em que você é o chefe de uma equipe de Fórmula 1, no estilo dos jogos de técnico de futebol. Não tem barra de "+1 em aerodinâmica": o desenvolvimento, as finanças e as corridas seguem a lógica das regras reais da F1 a partir de 2026.
 
-**Como jogar:** abra o `index.html` no navegador (funciona direto do arquivo, sem servidor nem instalação). O progresso fica salvo no navegador, e dá para exportar ou importar o save pelo menu ☰.
+**Como jogar:** abra o `index.html` no navegador (funciona direto do arquivo, sem servidor, instalação nem internet: o three.js e a fonte vêm junto, na pasta `vendor/`). O progresso fica salvo no navegador, e dá para exportar ou importar o save pelo menu ☰.
 
 A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **grid real**: as 11 equipes, os 22 pilotos confirmados e os fornecedores de motor (Mercedes, Ferrari, Red Bull Ford, Honda e Audi). O ponto de partida vem do campeonato real de 2026 (Mercedes campeã, Antonelli campeão), que define a cota de túnel e a meta de cada equipe. Avaliações de pilotos, orçamentos e o desempenho dos carros são estimativas do jogo. Profissionais técnicos e patrocinadores são fictícios. Os 24 circuitos são reais, cada um com seu perfil.
 
@@ -46,13 +46,13 @@ A carreira começa na temporada 2027, o 2º ano do regulamento de 2026, com o **
   - *Os carros:* modelados por partes (bico, monocoque, sidepods, capa do motor, halo, asas com vários elementos, difusor, suspensão), com pintura de duas cores por equipe e rodas que giram e esterçam, com a faixa de cor do composto no flanco.
   - *Pit stop:* o carro sai da pista, desce a pit lane, para no box e volta.
   - *Safety car:* aparece na frente do líder.
-  - O 3D carrega o three.js (r128) do cdnjs na primeira vez que é aberto. O traçado é plano, porque os dados não têm altimetria por ponto.
+  - O 3D usa o three.js (r128) da pasta `vendor/` (com a CDN de reserva) e carrega na primeira vez que é aberto. O traçado é plano, porque os dados não têm altimetria por ponto.
 - **Mapa ao vivo com o traçado real de cada circuito:** coordenadas geográficas reais, com o norte para cima, partindo da linha de chegada e no sentido real da corrida. A posição de cada carro no mapa vem do tempo acumulado dele, então os gaps aparecem como distância na pista, o pelotão se junta atrás do safety car e quem para nos boxes fica para trás.
 
 ### Pessoas e temporadas
 - Pilotos com 6 atributos, idade, potencial e moral. A moral cai com ordens de equipe e peças desiguais. Contratos têm salário, duração e status. Pilotos de ponta não aceitam equipe sem perspectiva.
 - Mercado de profissionais (diretor técnico, aerodinâmica, engenharia de pista, estratégia, mecânicos), com *gardening leave* para quem vem de equipe rival.
-- Carreira em várias temporadas: envelhecimento, novos talentos, renovação de patrocínios, metas da diretoria que se ajustam e risco de demissão.
+- Carreira em várias temporadas: envelhecimento, novos talentos, renovação de patrocínios, metas da diretoria que se ajustam e risco de demissão. A diretoria cobra evolução: quem não supera a meta precisa ganhar ao menos uma posição no ano seguinte.
 
 ## Estrutura
 
@@ -68,6 +68,7 @@ js/ui.js            telas da sede
 js/weekend-ui.js    telas do fim de semana e transmissão da corrida
 js/onboard3d.js     vista 3D e perfil de velocidade das pistas
 js/main.js          inicialização
+vendor/             three.js r128 (MIT) e fonte Titillium Web (OFL), para jogar sem internet
 ```
 
 Para mudar o equilíbrio, os números principais ficam em `js/data.js` (`DATA.RULES`, `DATA.AMBITION`, `DATA.TRACKS`, `DATA.TEAMS`).

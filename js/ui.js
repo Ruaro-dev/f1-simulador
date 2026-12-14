@@ -135,7 +135,8 @@ UI.warnings = function () {
 UI.carShot = function (teamId, color, number, cls = '') {
   const key = [teamId, color, number, O3.quality].join('|');
   if (O3._shots && O3._shots[key]) return `<img class="carshot ${cls}" src="${O3._shots[key]}" alt="Carro da equipe">`;
-  if (!UI._shotP || UI._shotP !== key) { UI._shotP = key; O3.studio(teamId, color, number).then(() => { UI._shotP = null; UI.render(); }).catch(() => { UI._shotP = null; }); }
+  if (O3.failed || UI._shotFail === key) return `<div class="carshot ph off ${cls}" style="--tc:${color}"><b>${number}</b></div>`;
+  if (!UI._shotP || UI._shotP !== key) { UI._shotP = key; O3.studio(teamId, color, number).then(() => { UI._shotP = null; UI.render(); }).catch(() => { UI._shotP = null; UI._shotFail = key; UI.render(); }); }
   return `<div class="carshot ph ${cls}"><span>Preparando o carro…</span></div>`;
 };
 
@@ -478,7 +479,13 @@ UI.exportSave = function () {
 };
 UI.importSave = function (file) {
   if (!file) return; const r = new FileReader();
-  r.onload = () => { try { S = JSON.parse(r.result); G.save(); UI.modal = null; UI.render(); } catch (e) { UI.flash('Arquivo inválido.', 'bad'); } };
+  r.onload = () => {
+    let data = null; try { data = JSON.parse(r.result); } catch (e) { /* tratado abaixo */ }
+    // confere se é mesmo um save do jogo antes de substituir a carreira atual
+    const ok = data && typeof data === 'object' && Array.isArray(data.teams) && Array.isArray(data.drivers) && data.my && data.myTeam && data.teams.some((t) => t.id === data.myTeam);
+    if (!ok) { UI.flash('Arquivo inválido: não é um save do Paddock Manager.', 'bad'); return; }
+    S = data; G.save(); UI.modal = null; UI.render();
+  };
   r.readAsText(file);
 };
 

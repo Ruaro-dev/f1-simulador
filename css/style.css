@@ -433,6 +433,7 @@ h4 { color: var(--mut); font-weight: 700; letter-spacing: .03em; }
 /* foto do carro em estúdio */
 .carshot { display: block; width: 100%; height: auto; aspect-ratio: 1200 / 560; object-fit: cover; }
 .carshot.ph { display: grid; place-items: center; background: radial-gradient(closest-side, #23232d, transparent); color: var(--mut); font-weight: 600; }
+.carshot.ph.off b { font-size: clamp(64px, 9vw, 120px); font-weight: 900; font-style: italic; color: var(--tc); opacity: .85; letter-spacing: -2px; text-shadow: 0 8px 30px rgba(0, 0, 0, .6); }
 .hero .carshot.hero { margin-top: 18px; filter: drop-shadow(0 30px 40px rgba(0, 0, 0, .55)); }
 .hhero { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr); align-items: center; gap: 10px; margin: -16px -16px 16px; padding: 26px 26px 8px;
   background: linear-gradient(115deg, color-mix(in srgb, var(--tc) 38%, #15151e) 0%, #15151e 48%), #15151e; border-bottom: 1px solid var(--line); overflow: hidden; }
@@ -503,3 +504,16 @@ h4 { color: var(--mut); font-weight: 700; letter-spacing: .03em; }
 .nextstop { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; font-size: 13px; } .ns-ctl { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .ns-ctl .tchip { min-height: 28px; padding: 1px 4px 1px 1px; }
 @media (prefers-reduced-motion: reduce) { .boxcall { animation: none; } }
+
+/* celular: cabeçalho compacto (indicadores em grade e botões cabendo na largura) */
+@media (max-width: 760px) {
+  .top { gap: 8px 12px; padding: 10px 12px; }
+  .brand { min-width: 0; flex: 1 1 100%; }
+  .kpis { flex: 1 1 100%; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px 10px; }
+  .kpis > div { min-width: 0; }
+  .kpis small { font-size: 9px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .kpis b { font-size: 12px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .acts { flex: 1 1 100%; }
+  .acts .btn:not(.icon) { flex: 1 1 0; min-width: 0; padding: 6px 8px; font-size: 13px; line-height: 1.15; white-space: normal; }
+  .acts .btn.icon { flex: none; }
+}

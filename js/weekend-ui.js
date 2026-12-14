@@ -134,39 +134,9 @@ W_UI.qRuns = (ds) => { S.wk.qChoice[+ds.seat][S.wk.qualiSeg] = +ds.n; };
 W_UI.runQ = () => { W.runQualiSeg(); };
 
 // ---------- Estratégia ----------
-W_UI.strategy = function () {
-  const wk = S.wk; const tr = W.track();
-  if (!wk.plans) {
-    wk.plans = wk.cars.map((c, seat) => {
-      const d = G.driver(c.driverId); const ctx = W.ctxFor(d, G.me(), seat, true);
-      const opts = W.bestStrategies(ctx, W.availSets(seat));
-      return W.stintsToPlan((opts[0] || { stints: [{ c: 'M', laps: Math.floor(tr.laps / 2) }, { c: 'H', laps: tr.laps - Math.floor(tr.laps / 2) }] }).stints);
-    });
-  }
-  const gridTbl = `<table class="tbl small">${wk.grid.map((id, i) => { const d = G.driver(id); const pen = wk.gridPens[id]; return `<tr class="${d.team === S.myTeam ? 'me' : ''}"><td>${i + 1}</td><td>${h.drv(d)}</td><td class="small muted">${pen ? `+${pen} punição` : ''}</td></tr>`; }).join('')}</table>`;
-  const cols = wk.cars.map((c, seat) => {
-    const d = G.driver(c.driverId); const ctx = W.ctxFor(d, G.me(), seat, true);
-    const avail = W.availSets(seat);
-    const opts = W.bestStrategies(ctx, avail).slice(0, 5);
-    const best = opts.length ? opts[0].t : 0;
-    const plan = wk.plans[seat];
-    const lifeTxt = DRY.map((k) => { const L = ctx.life[k]; const sd = c.degSig[k]; return `<div>${h.tyre(k)} ~${Math.round(L)} voltas <small class="muted">(±${Math.round(L * sd)})</small> · ${avail[k] || 0} jogo(s) bons</div>`; }).join('');
-    return `<div class="card"><h3>${U.esc(d.name)} <small class="muted">larga em ${U.ord(wk.grid.indexOf(d.id) + 1)}</small></h3>
-      <h4>Vida útil estimada até o cliff</h4>${lifeTxt}
-      <h4>Opções do estrategista</h4><ul class="strats">${opts.map((o, i) => { const p = W.stintsToPlan(o.stints); const on = p.start === plan.start && JSON.stringify(p.plan.map((x) => x.c)) === JSON.stringify(plan.plan.map((x) => x.c)); return `<li class="${on ? 'on' : ''}" data-act="pickStrat" data-seat="${seat}" data-i="${i}">${o.stints.map((s) => h.tyre(s.c) + `<small>${s.laps}</small>`).join(' → ')} <b>${i ? '+' + (o.t - best).toFixed(1) + 's' : 'melhor'}</b></li>`; }).join('')}</ul>
-      <h4>Plano</h4><div class="plan">Largada ${h.sel('planStart', DRY.map((k) => [k, COMP[k].name]), plan.start, `data-seat="${seat}"`)}
-      ${plan.plan.map((st, j) => `<div class="stop">Parada ${j + 1}: volta <input type="number" min="2" max="${tr.laps - 1}" value="${st.lap}" data-chg="planLap" data-seat="${seat}" data-j="${j}"> ${h.sel('planComp', DRY.map((k) => [k, COMP[k].name]), st.c, `data-seat="${seat}" data-j="${j}"`)} ${h.btn('rmStop', '✕', 'ghost sm', { seat, j })}</div>`).join('')}
-      ${h.btn('addStop', '+ parada', 'ghost sm', { seat })}</div></div>`;
-  }).join('');
-  return `${W_UI.forecast()}<div class="grid g3">${cols}${h.card('Grid de largada', gridTbl + `<p class="small muted">Pit lane: ~${tr.pit.toFixed(0)}s. Corrida seca exige dois compostos diferentes. Se chover, o plano é refeito durante a prova.</p>${h.btn('startRace', 'Largar ›', 'primary')}`)}</div>`;
-};
-W_UI.pickStrat = (ds) => { const seat = +ds.seat; const c = S.wk.cars[seat]; const d = G.driver(c.driverId); const opts = W.bestStrategies(W.ctxFor(d, G.me(), seat, true), W.availSets(seat)); S.wk.plans[seat] = W.stintsToPlan(opts[+ds.i].stints); G.save(); };
-W_UI.chg.planStart = (val, el) => { S.wk.plans[+el.dataset.seat].start = val; G.save(); };
-W_UI.chg.planLap = (val, el) => { const p = S.wk.plans[+el.dataset.seat]; p.plan[+el.dataset.j].lap = U.clamp(+val, 2, W.track().laps - 1); p.plan.sort((a, b) => a.lap - b.lap); G.save(); };
-W_UI.chg.planComp = (val, el) => { S.wk.plans[+el.dataset.seat].plan[+el.dataset.j].c = val; G.save(); };
-W_UI.rmStop = (ds) => { S.wk.plans[+ds.seat].plan.splice(+ds.j, 1); G.save(); };
-W_UI.addStop = (ds) => { const p = S.wk.plans[+ds.seat]; const last = p.plan.length ? p.plan[p.plan.length - 1].lap : 0; p.plan.push({ lap: Math.min(W.track().laps - 3, last + 15), c: 'M' }); G.save(); };
+// A tela de estratégia e os controles do plano ficam em strategy-ui.js.
 W_UI.startRace = () => {
+  if (!S.wk.plans) S.wk.plans = S.wk.cars.map((c, seat) => SUI.defaultPlan(seat));
   W.startRace(S.wk.plans);
   W_UI.clock = null; W_UI.snap = null; W_UI.postReady = false; W_UI.cam = null; W_UI.vb = null;
   W_UI.lights = performance.now();
@@ -320,22 +290,7 @@ W_UI.parts = function () {
   return { tower, head, tick, side, leader: leader ? leader.id : null };
 };
 
-W_UI.ctrls = function () {
-  const R = S.wk.race;
-  const alive = R.order.map((id) => R.cars.find((c) => c.id === id));
-  return alive.filter((c) => c.me).map((c) => {
-    const d = G.driver(c.id); const pos = alive.indexOf(c) + 1;
-    const avail = W.availSets(c.seat);
-    const next = c.plan[0];
-    const canSwap = !c.dnf && pos > 1 && alive[pos - 2].me && !alive[pos - 2].dnf;
-    return `<div class="ctrl ${c.dnf ? 'out' : ''}"><div class="ch"><b>${U.esc(d.name)}</b> ${h.tyre(c.tyre, c.age)} ${c.dnf ? `<span>${c.dnf}</span>` : ''} ${h.btn('follow', W_UI.cam === c.id ? 'seguindo' : 'seguir no mapa', 'ghost sm', { id: c.id })}</div>
-      ${c.dnf ? '' : `<div class="seg">${[['cons', 'Poupar'], ['norm', 'Normal'], ['push', 'Atacar']].map(([k, n]) => `<button class="${c.mode === k ? 'on' : ''}" data-act="mode" data-id="${c.id}" data-v="${k}">${n}</button>`).join('')}</div>
-      <div class="boxrow"><span>Box:</span>${['S', 'M', 'H', 'I', 'W'].map((k) => `<button class="tb ${c.box === k ? 'on' : ''}" style="--c:${COMP[k].color}" data-act="box" data-id="${c.id}" data-v="${k}" title="${COMP[k].name}${DRY.includes(k) ? ` (${avail[k] || 0} jogos bons)` : ''}">${COMP[k].short}</button>`).join('')}${c.box ? h.btn('box', 'cancelar', 'ghost sm', { id: c.id, v: '' }) : ''}</div>
-      <label class="chk"><input type="checkbox" data-chg="auto" data-id="${c.id}" ${c.auto ? 'checked' : ''}> Estrategista executa o plano${next ? ` (próxima: volta ${next.lap}, ${COMP[next.c].name.toLowerCase()})` : ' (sem paradas restantes)'}</label>
-      ${next ? `<div class="row small">Ajustar parada: ${h.btn('planShift', '−1', 'ghost sm', { id: c.id, v: -1 })}${h.btn('planShift', '+1', 'ghost sm', { id: c.id, v: 1 })}${h.btn('planComp', 'trocar composto', 'ghost sm', { id: c.id })}${h.btn('planDrop', 'cancelar parada', 'ghost sm', { id: c.id })}</div>` : ''}
-      ${canSwap ? h.btn('swap', 'Ordem de equipe: companheiro abre passagem', 'sm', { id: c.id }) : ''}`}</div>`;
-  }).join('');
-};
+// Os cartões de controle de cada piloto (W_UI.ctrls) ficam em strategy-ui.js.
 
 W_UI.refresh = function () {
   W_UI.snap = W_UI.parts();
@@ -383,10 +338,8 @@ W_UI.view3d = (ds) => { O3.setMode(ds.v); W_UI.vb = null; };
 W_UI.toEnd = () => { const R = S.wk.race; while (!R.finished) W.raceLap(); W_UI.postReady = true; };
 W_UI.follow = (ds) => { W_UI.cam = !ds.id || W_UI.cam === ds.id ? null : ds.id; if (!Q.live) W_UI.snap = W_UI.parts(); };
 W_UI.mode = (ds) => { S.wk.race.cars.find((c) => c.id === ds.id).mode = ds.v; };
-W_UI.box = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.box = ds.v || null; };
 W_UI.chg.auto = (val, el) => { S.wk.race.cars.find((c) => c.id === el.dataset.id).auto = el.checked; };
 W_UI.planShift = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); if (c.plan[0]) c.plan[0].lap = U.clamp(c.plan[0].lap + +ds.v, S.wk.race.lap + 1, W.track().laps - 1); };
-W_UI.planComp = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); if (c.plan[0]) c.plan[0].c = DRY[(DRY.indexOf(c.plan[0].c) + 1) % 3]; };
 W_UI.planDrop = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.plan.shift(); };
 W_UI.swap = (ds) => { const c = S.wk.race.cars.find((x) => x.id === ds.id); c.swapReq = true; };
 
