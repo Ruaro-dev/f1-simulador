@@ -147,7 +147,7 @@ W_UI.startRace = () => {
 // O relógio da transmissão anda em escala com o tempo real (×5, ×15, ×40...). O motor calcula uma volta
 // à frente; a torre, o log e o estrategista só mostram uma volta quando o líder a completa no mapa.
 // Cada carro é posicionado pelo próprio tempo acumulado, então o gap vira distância na pista.
-W_UI.SPEEDS = [[0, '❚❚'], [5, '×5'], [15, '×15'], [40, '×40'], [120, '×120']];
+W_UI.SPEEDS = [[0, '❚❚'], [1, '×1'], [5, '×5'], [15, '×15'], [40, '×40'], [120, '×120']];
 W_UI.LIGHTS_MS = 4200;
 W_UI.clock = null; W_UI.snap = null; W_UI.postReady = false; W_UI.cam = null; W_UI.vb = null; W_UI.lights = 0;
 W_UI.leaderTotal = () => { const R = S.wk.race; const c = R.cars.find((x) => x.id === R.order[0]); return c ? c.total : 0; };
