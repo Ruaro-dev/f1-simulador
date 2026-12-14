@@ -14,12 +14,36 @@
 // wallGap: [m até o muro nas retas, m do lado de fora das curvas]; fenceAll: tela alta com topo inclinado em toda a volta;
 // wallLine: faixa pintada no pé do muro; wallAds: placas do muro [fundo, letra, texto]; laneDash: tracejado de via pública;
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
-// stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
+// zones: [{ a, b, L, R: placas de cada lado, gap: m até o muro }]; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
+// kerbEdge: faixa clara junto à zebra; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
+// standsAt: [fração, lado, comprimento]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
 // marks: marcos { type, at: fração da volta, side: +1 direita / -1 esquerda (sentido da corrida), off: metros }
 DATA.THEMES = {
-  aus: { kerb: ['#00843d', '#ffcd00'], wallGap: [4.5, 15], fenceAll: true, wallLine: '#f2c200', laneDash: true, lamps: true, palmWater: 40,
-    wallAds: [['#1d1f4f', '#ffffff', 'MELBOURNE'], ['#1d1f4f', '#ffffff', 'ALBERT PARK'], ['#0b5d3b', '#e2c57a', 'PADDOCK MANAGER'], ['#1d1f4f', '#ffffff', 'AUSTRALIA']],
-    banners: { at: [0.982, 0.006], bg: '#1d1f4f', txt: 'MELBOURNE', sub: 'Australia' }, stands: true, standRoof: '#eef0f2', treeScale: 1.9, fogFar: 6500, time: 'day', ground: '#46763a', grass: ['#457a35', '#4e863c'], runoff: 'gravel', trees: 'decid', treeDensity: 0.8, lake: true, crowd: ['#ffffff', '#ffd400', '#1e4fa8'],
+  // Albert Park conforme o onboard da pole de 2026: cores das placas de cada trecho, escapes pintados, pórticos e arquibancadas
+  // (as cores e a ordem são as reais; os textos das placas são neutros, sem marcas)
+  aus: { kerb: ['#00843d', '#ffcd00'], kerbEdge: '#8fd0e0', wallGap: [3.5, 12], fenceAll: true, laneDash: true, lamps: true, palmWater: 40,
+    runoff: 'asphalt', runoffColor: '#aeaba3', noTecpro: true,
+    wallAds: [['#1d1f4f', '#ffffff', 'MELBOURNE'], ['#1d1f4f', '#ffffff', 'ALBERT PARK']],
+    zones: (() => { const x4 = (...a) => [0, 1, 2, 3].map((i) => a[i % a.length]);
+      const qat = x4(['#5c0f2e', '#f2e6ea', 'AUSTRALIAN GP']), melb = x4(['#1d1f4f', '#ffffff', 'MELBOURNE']), pir = x4(['#f6c500', '#d2141e', 'PADDOCK MANAGER']),
+        par = x4(['#0064ff', '#ffffff', 'ALBERT PARK'], ['#111111', '#e8e0c8', 'MELBOURNE']), aws = x4(['#161e2d', '#ffffff', 'ALBERT PARK']), tag = x4(['#0b0b0d', '#ffffff', 'MELBOURNE']),
+        stg = x4(['#d81e2c', '#ffffff', 'GRAND PRIX'], ['#f05a1e', '#ffffff', 'MELBOURNE']), slk = x4(['#4a154b', '#ffffff', 'ALBERT PARK']),
+        hnk = x4(['#1c7a3c', '#ffffff', 'MELBOURNE'], ['#1f5bd8', '#ffffff', 'AUSTRALIA']), arm = x4(['#00843d', '#ffffff', 'ALBERT PARK'], ['#0a5bd3', '#ffffff', 'MELBOURNE']),
+        glb = x4(['#121212', '#ffffff', 'AUSTRALIA']), f1b = x4(['#15151e', '#ffffff', 'PADDOCK MANAGER']), lv = x4(['#1e1b4b', '#d8b26a', 'MELBOURNE']),
+        msc = x4(['#1b2350', '#ffffff', 'AUSTRALIA']), len = x4(['#e2231a', '#ffffff', 'MELBOURNE']), amx = x4(['#006fcf', '#ffffff', 'ALBERT PARK']), lvg = x4(['#2a2266', '#ffffff', 'AUSTRALIA']);
+      return [{ a: 0.925, b: 0.045, L: qat, R: qat }, { a: 0.045, b: 0.10, L: melb, R: qat, gap: 6 }, { a: 0.10, b: 0.19, L: pir, R: pir, gap: 1.6 },
+        { a: 0.19, b: 0.265, L: par, R: par, gap: 4 }, { a: 0.265, b: 0.335, L: aws, R: aws, gap: 3 }, { a: 0.335, b: 0.405, L: tag, R: tag, gap: 4 },
+        { a: 0.405, b: 0.47, L: stg, R: stg, gap: 2.5 }, { a: 0.47, b: 0.555, L: slk, R: slk, gap: 2.5 }, { a: 0.555, b: 0.585, L: hnk, R: hnk, gap: 3 },
+        { a: 0.585, b: 0.615, L: arm, R: arm, gap: 3 }, { a: 0.615, b: 0.70, L: glb, R: glb, gap: 4 }, { a: 0.70, b: 0.745, L: arm, R: f1b, gap: 3.5 },
+        { a: 0.745, b: 0.775, L: lv, R: lv, gap: 3 }, { a: 0.775, b: 0.86, L: msc, R: len, gap: 4 }, { a: 0.86, b: 0.925, L: amx, R: lvg, gap: 4 }]; })(),
+    paint: [{ a: 0.055, b: 0.078, side: 1, w: 12, col: '#5c0f2e', kerb: true }, { a: 0.10, b: 0.19, side: 1, w: 99, col: '#1f7a52' },
+      { a: 0.196, b: 0.214, side: 1, w: 10, col: '#c8401e', col2: '#e8642a', kerb: true }, { a: 0.772, b: 0.79, side: 1, w: 9, col: '#2b2b2e', col2: '#d6262e', kerb: true },
+      { a: 0.868, b: 0.886, side: -1, w: 9, col: '#3f8a3a', col2: '#d6262e', kerb: true }],
+    banners: [{ at: 0.05, bg: '#5c0f2e', txt: 'AUSTRALIAN GRAND PRIX' }, { at: 0.15, bg: '#f6c500', fg: '#d2141e', txt: 'PADDOCK MANAGER' },
+      { at: 0.565, bg: '#1c7a3c', txt: 'MELBOURNE' }, { at: 0.752, bg: '#1e1b4b', fg: '#d8b26a', txt: 'MELBOURNE' }, { at: 0.845, bg: '#006fcf', txt: 'ALBERT PARK' }],
+    lanes: [{ a: 0.47, b: 0.62, at: [-2.6, 2.6] }], crossLines: [0.893],
+    standsAt: [[0.06, -1, 120], [0.20, -1, 90], [0.33, -1, 80], [0.42, -1, 80], [0.52, 1, 120], [0.64, -1, 100], [0.66, 1, 80], [0.79, -1, 60], [0.88, 1, 120], [0.95, -1, 150], [0.985, -1, 150]],
+    standRoof: '#eef0f2', treeScale: 1.9, fogFar: 6500, time: 'day', ground: '#46763a', grass: ['#457a35', '#4e863c'], trees: 'decid', treeDensity: 0.8, lake: true, crowd: ['#ffffff', '#ffd400', '#1e4fa8', '#d71920'],
     city: { dir: 'N', dist: 3200, count: 60, h: [40, 220], colors: ['#9aa4b0', '#c3c9d1', '#6f7a88'] } },
   chn: { time: 'overcast', ground: '#5a8740', grass: ['#5b8a42', '#659449'], runoff: 'asphalt', trees: 'shrub', treeDensity: 0.3, crowd: ['#d71920', '#ffd400', '#ffffff'],
     marks: [{ type: 'wings', at: 0.995, side: -1, off: 60 }], city: { dist: 2200, count: 40, h: [30, 120], colors: ['#a8adb4', '#8c939c'] } },

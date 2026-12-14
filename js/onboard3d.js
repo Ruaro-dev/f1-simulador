@@ -274,7 +274,7 @@ O3.textures = function (th) {
   });
   tex.ground = O3.canvasTex(256, 256, (g, w, h) => { O3.noise(g, w, h, th.ground || '#5a8a40', 0.2, 12000); if (night) { g.fillStyle = 'rgba(0,0,20,.35)'; g.fillRect(0, 0, w, h); } });
   tex.gravel = O3.canvasTex(128, 128, (g, w, h) => O3.noise(g, w, h, '#cdb894', 0.35, 6000));
-  tex.runoff = O3.canvasTex(128, 128, (g, w, h) => O3.noise(g, w, h, '#5d6066', 0.18, 3000));
+  tex.runoff = O3.canvasTex(128, 128, (g, w, h) => O3.noise(g, w, h, th.runoffColor || '#5d6066', th.runoffColor ? 0.1 : 0.18, 3000));
   if (th.stripes) tex.stripes = O3.canvasTex(128, 128, (g, w, h) => {
     g.fillStyle = th.stripes[1]; g.fillRect(0, 0, w, h); g.fillStyle = th.stripes[0];
     for (let i = -h; i < w + h; i += 32) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 16, 0); g.lineTo(i + 16 + h, h); g.lineTo(i + h, h); g.fill(); }
@@ -581,6 +581,9 @@ O3.build = function (tid) {
   const exitZ = (i) => isCorner(i) && vAt((i + 4) % N) > vAt(i) && vAt(i) < vmin[i] + 22;
   const kerbOn = (sd) => (i) => (apex(i) && outerSide(i) === -sd) || (exitZ(i) && outerSide(i) === sd);
   const kerbW = 1.5;
+  if (th.kerbEdge) { const ke = lam({ color: new T.Color(th.kerbEdge).convertSRGBToLinear(), side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }); // faixa clara entre a linha branca e a zebra
+    runs(kerbOn(1), (a, b) => ribbon((j) => wR(j) - 0.12, (j) => wR(j) + 0.22, 0.034, 0.045, ke, 4, a, b));
+    runs(kerbOn(-1), (a, b) => ribbon((j) => -wL(j) - 0.22, (j) => -wL(j) + 0.12, 0.045, 0.034, ke, 4, a, b)); }
   runs(kerbOn(1), (a, b) => { ribbon(wR, (j) => wR(j) + kerbW, 0.03, 0.1, kerbMat, 4, a, b); ribbon((j) => wR(j) + kerbW, (j) => wR(j) + kerbW, 0.1, 0.0, kerbSide, 4, a, b); });
   runs(kerbOn(-1), (a, b) => { ribbon((j) => -wL(j) - kerbW, (j) => -wL(j), 0.1, 0.03, kerbMat, 4, a, b); ribbon((j) => -wL(j) - kerbW, (j) => -wL(j) - kerbW, 0.0, 0.1, kerbSide, 4, a, b); });
   if (tex.kerbExit) { const exM = lam({ map: tex.kerbExit, side: T.DoubleSide }); // faixa extra na saída (México: amarelo fluorescente)
@@ -599,6 +602,9 @@ O3.build = function (tid) {
 
   // muros: recuam onde outro trecho da pista passa perto
   const gap = th.wallGap || (street ? [2.6, 2.6] : [12, 12]); const runoff = gap[0];
+  // zonas do circuito (themes.js): placas, distância do muro e faixas pintadas por trecho da volta, como no onboard real
+  const inZ = (z, f) => (z.a <= z.b ? f >= z.a && f < z.b : f >= z.a || f < z.b);
+  const zoneOf = (j) => (th.zones ? th.zones.find((z) => inZ(z, j / N)) : null);
   const wd = W2 + runoff;
   const near = (j, span) => (i) => { let dd = Math.abs(i - j); dd = Math.min(dd, N - dd); return dd < span; };
   const spanS = Math.ceil((wd * 3 + 25) / ds3);
@@ -606,7 +612,10 @@ O3.build = function (tid) {
   for (const sd of [1, -1]) {
     const arr = allow[sd];
     for (let j = 0; j < N; j++) {
-      const base = (sd > 0 ? wR(j) : wL(j)); let l = base + (isCorner(j) && outerSide(j) === sd ? gap[1] : gap[0]); const skip = near(j, spanS); const minL = base + 1.8;
+      const zj = zoneOf(j); const g0 = zj && zj.gap != null ? zj.gap : gap[0];
+      const base = (sd > 0 ? wR(j) : wL(j)); let l = base + (isCorner(j) && outerSide(j) === sd ? Math.max(g0, gap[1]) : g0);
+      for (const pa of th.paint || []) if (pa.kerb && pa.side === sd && inZ(pa, j / N)) l = Math.max(l, base + kerbW + pa.w + 0.6); // área pintada inteira antes do muro
+      const skip = near(j, spanS); const minL = base + 1.8;
       while (l > minL) { const q = at(j / N, sd * l); if (clearance(q.x, q.z, skip) >= W2 + 3) break; l -= 1.2; }
       arr[j] = Math.max(minL, l);
     }
@@ -637,10 +646,16 @@ O3.build = function (tid) {
     // faixa de asfalto de escape também do lado de dentro, mais estreita
     runs(isCorner, (a, b) => { ribbon((j) => wR(j) + 1.5, (j) => Math.min(wallP(j), wR(j) + 4), 0.012, 0.012, asphRun, 6, a, b); ribbon((j) => Math.max(wallN(j), -wL(j) - 4), (j) => -wL(j) - 1.5, 0.012, 0.012, asphRun, 6, a, b); });
   }
+  if (th.paint) for (const pa of th.paint) { // { a, b, side: +1 dir / -1 esq, w (m, 99 = até o muro), col, col2 (faixa na borda), kerb: começa depois da zebra }
+    const sd = pa.side, m1 = lam({ color: new T.Color(pa.col).convertSRGBToLinear(), side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }); const z = { a: pa.a, b: pa.b };
+    const e0 = (j) => (sd > 0 ? wR(j) : wL(j)) + (pa.kerb ? kerbW : 0.05), e1 = (j) => Math.min(e0(j) + pa.w, (sd > 0 ? allow[1][j] : allow[-1][j]) - 0.25);
+    const band = pa.col2 ? 1.2 : 0;
+    runs((i) => inZ(z, i / N), (a, b) => { if (sd > 0) ribbon((j) => e0(j) + band, e1, 0.02, 0.02, m1, 6, a, b); else ribbon((j) => -e1(j), (j) => -e0(j) - band, 0.02, 0.02, m1, 6, a, b);
+      if (band) { const m2 = lam({ color: new T.Color(pa.col2).convertSRGBToLinear(), side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 }); if (sd > 0) ribbon(e0, (j) => e0(j) + band, 0.021, 0.021, m2, 6, a, b); else ribbon((j) => -e0(j) - band, (j) => -e0(j), 0.021, 0.021, m2, 6, a, b); } }); }
   // muros (arenito na seção do castelo de Baku)
   const wallMat = lam({ map: tex.wall, side: T.DoubleSide });
   // placas do circuito em pé, lidas de dentro da pista: textura alta (u = altura do muro, v = ao longo da pista), 4 placas a cada 20 m
-  const adTex = (rot) => O3.canvasTex(128, 2048, (g, w, h) => { const ads = th.wallAds, n = ads.length;
+  const adTex = (rot, ads = th.wallAds) => O3.canvasTex(128, 2048, (g, w, h) => { const n = ads.length;
     for (let i = 0; i < n; i++) { const [bg, fg, word] = ads[i]; g.fillStyle = bg; g.fillRect(0, i * h / n, w, h / n); g.fillStyle = 'rgba(255,255,255,.25)'; g.fillRect(0, i * h / n, w, 3);
       g.save(); g.translate(w / 2, (i + 0.5) * h / n); g.rotate(rot); g.fillStyle = fg; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(word, 0, 4, h / n - 40); g.restore(); }
     g.fillStyle = 'rgba(0,0,0,.4)'; g.fillRect(rot > 0 ? 0 : w - 8, 0, 8, h); });
@@ -648,8 +663,15 @@ O3.build = function (tid) {
   const stoneMat = lam({ map: tex.sandstone, side: T.DoubleSide });
   const inCastle = (i) => th.castle && i / N >= th.castle[0] && i / N <= th.castle[1];
   const capM = lam({ map: tex.concrete, side: T.DoubleSide });
-  runs((i) => !inCastle(i) && wKind[1][i] !== 2, (a, b) => { ribbon(wallP, wallP, 0, 1.15, wallR, wallV, a, b); ribbon(wallP, (j) => wallP(j) + 0.35, 1.15, 1.15, capM, 4, a, b); });
-  runs((i) => !inCastle(i) && wKind[-1][i] !== 2, (a, b) => { ribbon(wallN, wallN, 1.15, 0, wallL, wallV, a, b); ribbon((j) => wallN(j) - 0.35, wallN, 1.15, 1.15, capM, 4, a, b); });
+  const zMat = new Map(); const zWall = (ads, sd) => { const key = JSON.stringify(ads) + sd; if (!zMat.has(key)) zMat.set(key, lam({ map: adTex(sd > 0 ? Math.PI / 2 : -Math.PI / 2, ads), side: T.DoubleSide })); return zMat.get(key); };
+  const adsOf = (j, sd) => { const z = zoneOf(j); return z && (sd > 0 ? z.R : z.L) || null; };
+  if (th.zones) for (const sd of [1, -1]) { const wf = sd > 0 ? wallP : wallN; // trechos com placas próprias
+    for (const z of th.zones) { const ads = sd > 0 ? z.R : z.L; if (!ads) continue; const m = zWall(ads, sd);
+      runs((i) => inZ(z, i / N) && !inCastle(i) && wKind[sd][i] !== 2, (a, b) => ribbon(wf, wf, sd > 0 ? 0 : 1.15, sd > 0 ? 1.15 : 0, m, wallV, a, b)); } }
+  runs((i) => !inCastle(i) && wKind[1][i] !== 2 && !adsOf(i, 1), (a, b) => ribbon(wallP, wallP, 0, 1.15, wallR, wallV, a, b));
+  runs((i) => !inCastle(i) && wKind[-1][i] !== 2 && !adsOf(i, -1), (a, b) => ribbon(wallN, wallN, 1.15, 0, wallL, wallV, a, b));
+  runs((i) => !inCastle(i) && wKind[1][i] !== 2, (a, b) => ribbon(wallP, (j) => wallP(j) + 0.35, 1.15, 1.15, capM, 4, a, b));
+  runs((i) => !inCastle(i) && wKind[-1][i] !== 2, (a, b) => ribbon((j) => wallN(j) - 0.35, wallN, 1.15, 1.15, capM, 4, a, b));
   { // guard-rail (lâmina de aço em dois níveis, com postes), onde o mapa diz que é guard-rail
     const armM = lam({ color: 0xc3c8ce, side: T.DoubleSide }); const posts = [];
     for (const sd of [1, -1]) { const wf = sd > 0 ? wallP : wallN;
@@ -657,7 +679,7 @@ O3.build = function (tid) {
         for (let d = a; d < b; d += 2 / L) { const j = Math.floor(d * N) % N; posts.push(at(d, wf(j) + sd * 0.15)); } }); }
     if (posts.length) { const im = new T.InstancedMesh(new T.BoxGeometry(0.12, 1.15, 0.12).translate(0, 0.575, 0), lam({ color: 0x8c9198 }), posts.length); const mm = new T.Matrix4();
       posts.forEach((p, i) => { mm.makeTranslation(p.x, 0, p.z); im.setMatrixAt(i, mm); }); scene.add(im); } }
-  if (!street) { // barreiras Tecpro na frente do muro, onde os carros chegariam numa escapada
+  if (!street && !th.noTecpro) { // barreiras Tecpro na frente do muro, onde os carros chegariam numa escapada
     const tecM = lam({ map: tex.tecpro, side: T.DoubleSide });
     runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => { ribbon((j) => wallP(j) - 1.0, (j) => wallP(j) - 1.0, 0, 1.0, tecM, 4, a, b); ribbon((j) => wallP(j) - 1.0, wallP, 1.0, 1.0, tecM, 8, a, b); });
     runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => { ribbon((j) => wallN(j) + 1.0, (j) => wallN(j) + 1.0, 1.0, 0, tecM, 4, a, b); ribbon(wallN, (j) => wallN(j) + 1.0, 1.0, 1.0, tecM, 8, a, b); });
@@ -710,15 +732,23 @@ O3.build = function (tid) {
     const dash = O3.canvasTex(8, 64, (g, w, h) => { g.clearRect(0, 0, w, h); g.fillStyle = '#ecebe6'; g.fillRect(0, 0, w, h * 0.25); });
     const dm = lam({ map: dash, transparent: true, alphaTest: 0.5, side: T.DoubleSide });
     runs((i) => { const d = i / N; return d > 0.03 && d < 0.95 && !inTun(i); }, (a, b) => ribbon(-0.06, 0.06, 0.027, 0.027, dm, 12, a, b, { shadow: false }));
+    for (const ln of th.lanes || []) runs((i) => inZ(ln, i / N), (a, b) => { for (const o of ln.at) ribbon(o - 0.06, o + 0.06, 0.027, 0.027, dm, 12, a, b, { shadow: false }); }); // { a, b, at: [desvios em m] }
   }
-  if (th.banners) for (const f of th.banners.at) { // pórticos de patrocínio sobre a reta (Melbourne)
-    const bt = O3.canvasTex(1024, 96, (g, w, h) => { g.fillStyle = th.banners.bg; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.fillStyle = '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText(th.banners.txt, w / 2, h / 2 + 4); g.fillStyle = th.banners.sub2 || '#7fd3f7'; g.font = 'bold 34px sans-serif';
-      g.fillText(th.banners.sub, w * 0.13, h / 2 + 2); g.fillText(th.banners.sub, w * 0.87, h / 2 + 2); g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(0, 0, w, 3); g.fillRect(0, h - 3, w, 3); });
+  if (th.banners) for (const bn of th.banners) { // pórticos de patrocínio sobre a pista: { at, bg, fg, txt, sub, sub2 }
+    const f = bn.at;
+    const bt = O3.canvasTex(1024, 96, (g, w, h) => { g.fillStyle = bn.bg; g.fillRect(0, 0, w, h); g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.fillStyle = bn.fg || '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText(bn.txt, w / 2, h / 2 + 4, w * 0.6);
+      if (bn.sub) { g.fillStyle = bn.sub2 || '#7fd3f7'; g.font = 'bold 34px sans-serif'; g.fillText(bn.sub, w * 0.11, h / 2 + 2, w * 0.18); g.fillText(bn.sub, w * 0.89, h / 2 + 2, w * 0.18); }
+      g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(0, 0, w, 3); g.fillRect(0, h - 3, w, 3); });
     const j = Math.floor(((f % 1) + 1) % 1 * N) % N; const p = at(f), gw = Math.max(allow[1][j], allow[-1][j]) + 0.6; const gm = lam({ color: 0x2a2d33 });
     const grp = new T.Group(); for (const x of [-gw, gw]) { const post = new T.Mesh(new T.BoxGeometry(0.45, 9.6, 0.45), gm); post.position.set(x, 4.8, 0); grp.add(post); }
     const beam = new T.Mesh(new T.BoxGeometry(gw * 2, 1.9, 0.5), [gm, gm, gm, gm, lam({ map: bt }), lam({ map: bt })]); beam.position.set(0, 8.4, 0); grp.add(beam);
     grp.position.set(p.x, 0, p.z); grp.rotation.y = Math.atan2(p.tx, p.tz); grp.children.forEach((m) => (m.castShadow = true)); scene.add(grp);
+  }
+  if (th.crossLines) for (const f of th.crossLines) { // linha pintada atravessando a pista (ex.: linha do safety car na entrada dos boxes)
+    const j = Math.floor(((f % 1) + 1) % 1 * N) % N; const p = at(f, (wR(j) - wL(j)) / 2); const m = new T.Mesh(new T.PlaneGeometry(wL(j) + wR(j), 0.35), lam({ color: new T.Color(0xf2c200).convertSRGBToLinear(), polygonOffset: true, polygonOffsetFactor: -2 }));
+    m.rotation.set(-Math.PI / 2, Math.atan2(p.tx, p.tz), 0, 'YXZ'); // deitada, largura atravessando a pista
+    m.position.set(p.x, trY[j] + 0.033, p.z); m.userData.noElev = true; scene.add(m);
   }
   // túneis: paredes até o teto, laje por cima, luzes no teto e asfalto na penumbra
   if (tunR.length) {
@@ -843,7 +873,7 @@ O3.build = function (tid) {
   const asphaltMat = lam({ map: tex.asphalt, side: T.DoubleSide });
   const pitBlend = (j) => { const d = j / N; const a = ((d - pitIn + 1) % 1) / span; const ramp = Math.min(1, a / 0.15, (1 - a) / 0.15); return pitLat * Math.max(0, Math.min(1, ramp)); };
   ribbon((j) => pitBlend(j) - 4 * side, (j) => pitBlend(j) + 4 * side, 0.018, 0.018, asphaltMat, 14, pitIn, 1);
-  ribbon(side * (wd + 0.2), side * (wd + 0.2), side > 0 ? 0 : 1.15, side > 0 ? 1.15 : 0, side > 0 ? wallR : wallL, wallV, pitIn + span * 0.15, pitIn + span * 0.85);
+  ribbon(side * (wd + 0.2), side * (wd + 0.2), side > 0 ? 0 : 1.15, side > 0 ? 1.15 : 0, (() => { const z = adsOf(Math.floor((pitIn + span * 0.5) % 1 * N), side); return z ? zWall(z, side) : side > 0 ? wallR : wallL; })(), wallV, pitIn + span * 0.15, pitIn + span * 0.85);
   const garMat = lam({ map: tex.garage }); const bldMat = lam({ map: tex.building });
   // prédio dos boxes real no mapa (grande, junto à reta dos boxes): não desenha o genérico
   const realPit = ph[side] >= 4;
@@ -871,6 +901,7 @@ O3.build = function (tid) {
   };
   const realStands = !!(TR && TR.gst.length >= 3);
   // stands: arquibancadas temporárias (montadas só para a corrida, fora do mapa) mesmo havendo outras reais
+  if (th.standsAt) for (const [d, sd, len] of th.standsAt) stand(d, sd, len); // [fração, lado, comprimento m]
   if (!realStands || th.stands) for (let q = -0.012; q < 0.03; q += 0.006) stand(q, -side, L * 0.0058);
   if (!realStands || th.stands) { const mins = []; for (let i = 0; i < prof.N; i++) { const v = prof.v[i]; if (v <= prof.v[(i + 6) % prof.N] && v <= prof.v[(i - 6 + prof.N) % prof.N] && v < 35) mins.push(i / prof.N); }
     mins.slice(0, 6).forEach((d) => { const j = Math.floor(d * N); stand(d, outerSide(j), 60); }); }
