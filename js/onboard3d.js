@@ -109,6 +109,95 @@ O3.load = function () {
   });
   return O3._loadP;
 };
+// ---------- Relevo real ----------
+// js/terrain/<pista>.js: altura da pista a cada ~10 m (telemetria da F1) e terreno ao redor (DEM), em dm.
+// Carrega só quando o 3D da pista abre; se falhar, a pista fica plana como antes.
+O3._terr = {};
+O3.terrainLoaded = function (tid) {
+  if ((DATA.TERRAIN && DATA.TERRAIN[tid]) || O3._terr[tid] === 'fail') return true;
+  if (!O3._terr[tid]) { O3._terr[tid] = 'loading'; O3.script('js/terrain/' + tid + '.js').catch(() => { O3._terr[tid] = 'fail'; }); }
+  return false;
+};
+O3.terrainData = function (tid) {
+  const raw = DATA.TERRAIN && DATA.TERRAIN[tid]; if (!raw) return null;
+  if (raw._dec) return raw._dec;
+  const dec = (b) => { const s = atob(b); const a = new Int16Array(s.length / 2); for (let i = 0; i < a.length; i++) { const v = s.charCodeAt(2 * i) | (s.charCodeAt(2 * i + 1) << 8); a[i] = v > 32767 ? v - 65536 : v; } return Float32Array.from(a, (v) => v / 10); };
+  const grid = (g) => ({ ...g, h: dec(g.h) });
+  const i16 = (b) => { if (!b) return new Int16Array(0); const s = atob(b); const a = new Int16Array(s.length / 2); for (let i = 0; i < a.length; i++) { const v = s.charCodeAt(2 * i) | (s.charCodeAt(2 * i + 1) << 8); a[i] = v > 32767 ? v - 65536 : v; } return a; };
+  // polígonos: [nAnéis, valor, (n, x, z, ...)*] com coordenadas em 0,5 m
+  const polysOf = (a) => { const out = []; let i = 0; while (i < a.length) { const nr = a[i++], val = a[i++]; const rings = []; for (let r = 0; r < nr; r++) { const n = a[i++]; const ring = []; for (let k = 0; k < n; k++) { ring.push([a[i] / 2, a[i + 1] / 2]); i += 2; } rings.push(ring); } out.push({ val, rings }); } return out; };
+  const bld = []; { const a = i16(raw.bld); let i = 0; while (i < a.length) { const n = a[i], h = a[i + 1] / 10, col = a[i + 2]; i += 3; const pts = []; for (let k = 0; k < n; k++) { pts.push([a[i] / 2, a[i + 1] / 2]); i += 2; } let ar = 0, cx = 0, cz = 0; for (let k = 0; k < n; k++) { const [x1, z1] = pts[k], [x2, z2] = pts[(k + 1) % n]; ar += x1 * z2 - x2 * z1; cx += x1; cz += z1; } bld.push({ h, col, pts, area: Math.abs(ar) / 2, cx: cx / n, cz: cz / n }); } }
+  const tp = i16(raw.trees);
+  return (raw._dec = { track: dec(raw.track), inner: grid(raw.inner), outer: grid(raw.outer), sea: raw.sea,
+    bld, water: polysOf(i16(raw.water)).map((w) => ({ level: w.val / 10, rings: w.rings })), forest: polysOf(i16(raw.forest)).map((f) => ({ kind: f.val, rings: f.rings })), trees: Float32Array.from(tp, (v) => v / 2) });
+};
+// altura bilinear numa grade regular (null fora dela)
+O3.gridAt = (g, x, z) => {
+  const fx = (x - g.x0) / g.step, fz = (z - g.z0) / g.step; if (fx < 0 || fz < 0 || fx > g.nx - 1 || fz > g.nz - 1) return null;
+  const ix = Math.min(g.nx - 2, Math.floor(fx)), iz = Math.min(g.nz - 2, Math.floor(fz)), u = fx - ix, v = fz - iz, h = g.h, n = g.nx;
+  return (h[iz * n + ix] * (1 - u) + h[iz * n + ix + 1] * u) * (1 - v) + (h[(iz + 1) * n + ix] * (1 - u) + h[(iz + 1) * n + ix + 1] * u) * v;
+};
+O3.demAt = (TR, x, z) => { const a = O3.gridAt(TR.inner, x, z); if (a !== null) return a; const o = TR.outer; const b = O3.gridAt(o, U.clamp(x, o.x0, o.x0 + (o.nx - 1) * o.step), U.clamp(z, o.z0, o.z0 + (o.nz - 1) * o.step)); return b; };
+// marca as células de uma grade regular que ficam dentro de um polígono (com buracos)
+O3.raster = function (g, rings, fn) {
+  let zmin = 1e9, zmax = -1e9; for (const r of rings) for (const [, z] of r) { zmin = Math.min(zmin, z); zmax = Math.max(zmax, z); }
+  const i0 = Math.max(0, Math.ceil((zmin - g.z0) / g.step)), i1 = Math.min(g.nz - 1, Math.floor((zmax - g.z0) / g.step));
+  for (let iz = i0; iz <= i1; iz++) {
+    const z = g.z0 + iz * g.step; const xs = [];
+    for (const r of rings) for (let a = 0, b = r.length - 1; a < r.length; b = a++) { const [xa, za] = r[a], [xb, zb] = r[b]; if ((za > z) !== (zb > z)) xs.push(xa + (z - za) / (zb - za) * (xb - xa)); }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) { const a = Math.max(0, Math.ceil((xs[k] - g.x0) / g.step)), b = Math.min(g.nx - 1, Math.floor((xs[k + 1] - g.x0) / g.step)); for (let ix = a; ix <= b; ix++) fn(iz * g.nx + ix); }
+  }
+};
+// Campo de alturas do chão: até 45 m da pista segue a altura da pista; de 45 a 200 m passa para o terreno real.
+// Distância à pista por transformada de distância em duas passadas (vizinho mais próximo propagado).
+O3.heightField = function (TR, P, trY, N, step, margin) {
+  let mnx = 1e9, mxx = -1e9, mnz = 1e9, mxz = -1e9; for (const [x, z] of P) { mnx = Math.min(mnx, x); mxx = Math.max(mxx, x); mnz = Math.min(mnz, z); mxz = Math.max(mxz, z); }
+  const x0 = mnx - margin, z0 = mnz - margin; const nx = Math.ceil((mxx - mnx + 2 * margin) / step) + 1, nz = Math.ceil((mxz - mnz + 2 * margin) / step) + 1;
+  const near = new Int32Array(nx * nz).fill(-1), dist = new Float32Array(nx * nz).fill(1e9);
+  const tryC = (c, ix, iz, j) => { const d = Math.hypot(x0 + ix * step - P[j][0], z0 + iz * step - P[j][1]); if (d < dist[c]) { dist[c] = d; near[c] = j; } };
+  for (let j = 0; j < N; j++) { const ix = Math.round((P[j][0] - x0) / step), iz = Math.round((P[j][1] - z0) / step); for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const X = ix + a, Z = iz + b; if (X >= 0 && Z >= 0 && X < nx && Z < nz) tryC(Z * nx + X, X, Z, j); } }
+  const pass = (nb, rev) => { for (let s = 0; s < nx * nz; s++) { const c = rev ? nx * nz - 1 - s : s; const ix = c % nx, iz = (c - ix) / nx;
+    for (const [a, b] of nb) { const X = ix + a, Z = iz + b; if (X < 0 || Z < 0 || X >= nx || Z >= nz) continue; const j = near[Z * nx + X]; if (j >= 0) tryC(c, ix, iz, j); } } };
+  pass([[-1, 0], [0, -1], [-1, -1], [1, -1]], false); pass([[1, 0], [0, 1], [1, 1], [-1, 1]], true);
+  // cruzamentos em níveis diferentes (ponte de Suzuka): perto do trecho de baixo, o chão fica na altura dele
+  const r = Math.ceil(12 / step), far = Math.max(20, Math.round(N * 0.03));
+  for (let j = 0; j < N; j++) { const ix = Math.round((P[j][0] - x0) / step), iz = Math.round((P[j][1] - z0) / step);
+    for (let a = -r; a <= r; a++) for (let b = -r; b <= r; b++) { const X = ix + a, Z = iz + b; if (X < 0 || Z < 0 || X >= nx || Z >= nz) continue; const c = Z * nx + X; const s = near[c]; if (s < 0) continue;
+      let di = Math.abs(s - j); di = Math.min(di, N - di); const d = Math.hypot(x0 + X * step - P[j][0], z0 + Z * step - P[j][1]);
+      if (di > far && d < 12 && trY[j] < trY[s] - 1) { near[c] = j; dist[c] = d; } } }
+  const sstep = (a, b, x) => { const t = U.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  const h = new Float32Array(nx * nz);
+  for (let c = 0; c < nx * nz; c++) { const ix = c % nx, iz = (c - ix) / nx; const ht = trY[near[c]]; const w = sstep(45, 200, dist[c]); h[c] = ht + (O3.demAt(TR, x0 + ix * step, z0 + iz * step) - ht) * w; }
+  const g = { x0, z0, step, nx, nz, h, dist };
+  const wat = new Uint8Array(nx * nz), og = TR.outer, owat = new Uint8Array(og.nx * og.nz);
+  for (const w of TR.water) {
+    O3.raster(g, w.rings, (c) => { if (dist[c] > 30) { wat[c] = 1; h[c] = Math.min(h[c], w.level - 1.5); } });
+    O3.raster(og, w.rings, (c) => { owat[c] = 1; og.h[c] = Math.min(og.h[c], w.level - 1.5); });
+    O3.raster(TR.inner, w.rings, (c) => { TR.inner.h[c] = Math.min(TR.inner.h[c], w.level - 1.5); });
+  }
+  const cellOf = (gg, x, z) => { const ix = Math.round((x - gg.x0) / gg.step), iz = Math.round((z - gg.z0) / gg.step); return ix < 0 || iz < 0 || ix >= gg.nx || iz >= gg.nz ? -1 : iz * gg.nx + ix; };
+  const waterAt = (x, z) => { const c = cellOf(g, x, z); if (c >= 0) return !!wat[c]; const o = cellOf(og, x, z); return o >= 0 && !!owat[o]; };
+  return { g, waterAt, cellOf, H: (x, z) => { const v = O3.gridAt(g, x, z); return v !== null ? v : O3.demAt(TR, x, z); } };
+};
+// Assenta no relevo tudo o que foi montado no plano (prédios, arquibancadas, árvores, placas...):
+// cada vértice sobe a altura do chão no seu (x, z), então paredes continuam na vertical.
+O3.elevate = function (T, objs, H) {
+  const done = new Set(), v = new T.Vector3(), inv = new T.Matrix4(), m = new T.Matrix4();
+  for (const root of objs) {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (o.userData.noElev) return;
+      if (o.isInstancedMesh) { for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); const e = m.elements; e[13] += H(e[12], e[14]); o.setMatrixAt(i, m); } o.instanceMatrix.needsUpdate = true; return; }
+      if (!o.isMesh) return;
+      if (done.has(o.geometry)) o.geometry = o.geometry.clone();
+      done.add(o.geometry); inv.copy(o.matrixWorld).invert();
+      const pa = o.geometry.attributes.position;
+      for (let i = 0; i < pa.count; i++) { v.fromBufferAttribute(pa, i).applyMatrix4(o.matrixWorld); v.y += H(v.x, v.z); v.applyMatrix4(inv); pa.setXYZ(i, v.x, v.y, v.z); }
+      pa.needsUpdate = true; o.geometry.computeBoundingSphere(); o.geometry.computeBoundingBox();
+    });
+  }
+};
 // qualidade gráfica: 'alta' (reflexos, brilho, sombras suaves) ou 'leve'
 O3.quality = (() => { try { return localStorage.getItem('f1sim-gfx') || 'alta'; } catch (e) { return 'alta'; } })();
 O3.setQuality = (q) => { O3.quality = q; try { localStorage.setItem('f1sim-gfx', q); } catch (e) { /* sem armazenamento */ } O3.trackId = null; };
@@ -345,6 +434,7 @@ O3.build = function (tid) {
   sun.castShadow = !overcast; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -45, right: 45, top: 45, bottom: -45, near: 1, far: 400 }); sun.shadow.bias = -0.0004;
   scene.add(sun); scene.add(sun.target);
+  const preTrack = new Set(scene.children);
   const camera = new T.PerspectiveCamera(70, 16 / 9, 0.05, 9000);
   const fx = O3.makeComposer(T, renderer, scene, camera, th);
   if (O3.quality !== 'alta') { renderer.shadowMap.type = T.PCFShadowMap; renderer.setPixelRatio(Math.min(1.25, window.devicePixelRatio || 1)); }
@@ -363,6 +453,14 @@ O3.build = function (tid) {
       P = Q;
     } }
   const ds3 = L / N; const win = Math.max(2, Math.round(10 / ds3));
+  // relevo real: altura da pista em cada estação (telemetria da F1) e terreno ao redor; sem dados, plana
+  const TR = O3.terrainData(tid); const trY = new Float32Array(N);
+  if (TR) { const M = TR.track.length; for (let j = 0; j < N; j++) { const f = (j / N) * M, a = Math.floor(f) % M, b = (a + 1) % M; trY[j] = TR.track[a] + (TR.track[b] - TR.track[a]) * (f - Math.floor(f)); }
+    // cruzamento em desnível (ponte de Suzuka): a telemetria suavizada achata o pico; garante ~7 m de vão livre
+    const far = Math.round(N * 0.05); let bi = -1, bj = -1, bd = 8;
+    for (let i = 0; i < N; i += 2) for (let j = i + far; j < Math.min(N, i + N - far); j += 2) { const d = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]); if (d < bd) { bd = d; bi = i; bj = j; } }
+    if (bi >= 0) { const [up, lo] = trY[bi] > trY[bj] ? [bi, bj] : [bj, bi]; const need = 7 - (trY[up] - trY[lo]);
+      if (need > 0) { const r = Math.round(150 / (L / N)); for (let d = -r; d <= r; d++) trY[(up + d + N) % N] += need * 0.5 * (1 + Math.cos(Math.PI * d / r)); } } }
   const tang = P.map((p, i) => { const a = P[(i - win + N) % N], b = P[(i + win) % N]; const dx = b[0] - a[0], dz = b[1] - a[1]; const l = Math.hypot(dx, dz) || 1; return [dx / l, dz / l]; });
   const kap3 = O3.curvature(P, ds3, 4);
   const offs = (j, lat) => { const kk = kap3[j]; if (kk * lat <= 0) return lat; const lim = 0.8 / Math.abs(kk); return Math.sign(lat) * Math.min(Math.abs(lat), lim); };
@@ -422,13 +520,13 @@ O3.build = function (tid) {
       const j = ((n0 + s) % N + N) % N; const [x, z] = P[j]; const [tx, tz] = tang[j]; const nx = -tz, nz = tx;
       const io = offs(j, typeof inner === 'function' ? inner(j) : inner), oo = offs(j, typeof outer === 'function' ? outer(j) : outer);
       const ya = typeof y0 === 'function' ? y0(j) : y0, yb = typeof y1 === 'function' ? y1(j) : y1;
-      pos.push(x + nx * io, ya, z + nz * io, x + nx * oo, yb, z + nz * oo);
+      pos.push(x + nx * io, ya + trY[j], z + nz * io, x + nx * oo, yb + trY[j], z + nz * oo);
       const v = (n0 + s) * L / N / vScale; uv.push(0, v, 1, v);
       if (s < steps) { const b = s * 2; idx.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
     }
     const g = new T.BufferGeometry();
     g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
-    const m = new T.Mesh(g, mat); m.receiveShadow = opts.shadow !== false; scene.add(m); return m;
+    const m = new T.Mesh(g, mat); m.receiveShadow = opts.shadow !== false; m.userData.noElev = true; scene.add(m); return m;
   };
   // trechos contínuos onde pred(j) é verdadeiro -> chama fn(from, to)
   const runs = (pred, fn) => { let run = null; for (let i = 0; i <= N; i++) { const c = i < N && pred(i); if (c && run === null) run = i; if (!c && run !== null) { fn(run / N, i / N); run = null; } } };
@@ -518,20 +616,42 @@ O3.build = function (tid) {
   const size = Math.max(mxx - mnx, mxz - mnz) + 9000;
   const gTex = th.grass ? tex.grass : tex.ground; gTex.repeat.set(size / (th.grass ? 40 : 25), size / (th.grass ? 40 : 25));
   const ground = new T.Mesh(new T.PlaneGeometry(size, size), lam({ map: gTex, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 }));
-  ground.rotation.x = -Math.PI / 2; ground.position.set(cxm, -0.12, czm); ground.receiveShadow = true; scene.add(ground);
+  ground.rotation.x = -Math.PI / 2; ground.position.set(cxm, -0.12, czm); ground.receiveShadow = true; ground.userData.noElev = true;
+  let H = () => 0, fine = null;
+  if (!TR) scene.add(ground);
+  else { // malha fina (8 m; 12 m na qualidade leve) perto da pista e grossa (150 m) até 6 km, com o relevo real
+    fine = O3.heightField(TR, P, trY, N, O3.quality === 'alta' ? 8 : 12, 400); H = fine.H;
+    const gT = gTex.clone(); gT.needsUpdate = true; gT.repeat.set(1, 1); const tile = th.grass ? 40 : 25;
+    const gmat = lam({ map: gT, polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4 });
+    const mesh = (g, yOf, skirt) => {
+      const pos = [], uv = [], idx = []; const { nx, nz, x0, z0, step } = g;
+      for (let iz = 0; iz < nz; iz++) for (let ix = 0; ix < nx; ix++) { const x = x0 + ix * step, z = z0 + iz * step; const edge = skirt && (ix === 0 || iz === 0 || ix === nx - 1 || iz === nz - 1); pos.push(x, yOf(ix, iz, x, z) - (edge ? 25 : 0), z); uv.push(x / tile, -z / tile); }
+      for (let iz = 0; iz < nz - 1; iz++) for (let ix = 0; ix < nx - 1; ix++) { const a = iz * nx + ix, b = a + 1, c = a + nx, d = c + 1; idx.push(a, c, b, b, c, d); }
+      const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); geo.setAttribute('uv', new T.Float32BufferAttribute(uv, 2)); geo.setIndex(idx); geo.computeVertexNormals();
+      const m = new T.Mesh(geo, gmat); m.receiveShadow = true; m.userData.noElev = true; scene.add(m); return m;
+    };
+    const fg = fine.g; const sst = (a, b, x) => { const t = U.clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+    // logo ao lado do asfalto o chão fica 7 cm abaixo, para nunca aparecer por cima da pista
+    mesh(fg, (ix, iz) => fg.h[iz * fg.nx + ix] - 0.07 * (1 - sst(18, 30, fg.dist[iz * fg.nx + ix])), true);
+    const inFine = (x, z) => x > fg.x0 && z > fg.z0 && x < fg.x0 + (fg.nx - 1) * fg.step && z < fg.z0 + (fg.nz - 1) * fg.step;
+    mesh(TR.outer, (ix, iz, x, z) => O3.demAt(TR, x, z) - (inFine(x, z) ? 40 : 0), false);
+  }
   // água: mar de um lado, lago dentro do traçado
   const waterMat = new T.MeshPhongMaterial({ color: night ? 0x0b2236 : th.time === 'overcast' ? 0x3f5f73 : 0x2f6f96, shininess: 120, specular: 0x88aacc });
   // mar: semiplano além do ponto mais extremo do traçado na direção indicada (aceita diagonais)
   const SEA_DIR = { N: [0, -1], S: [0, 1], L: [1, 0], O: [-1, 0], NE: [0.707, -0.707], SE: [0.707, 0.707], SO: [-0.707, 0.707], NO: [-0.707, -0.707] };
   const seaU = th.sea ? SEA_DIR[th.sea] : null; let seaEdge = 0;
-  if (seaU) {
+  const realWater = !!(TR && TR.water.length);
+  if (realWater) O3.waterMeshes(T, scene, TR, waterMat);
+  if (seaU) seaEdge = Math.max(...P.map(([x, z]) => x * seaU[0] + z * seaU[1])) + (th.seaMargin == null ? 90 : th.seaMargin);
+  if (seaU && !realWater) {
     seaEdge = Math.max(...P.map(([x, z]) => x * seaU[0] + z * seaU[1])) + (th.seaMargin == null ? 90 : th.seaMargin);
-    const big = 20000; const sea = new T.Mesh(new T.PlaneGeometry(big, big), waterMat); sea.rotation.x = -Math.PI / 2;
+    const big = 20000; const sea = new T.Mesh(new T.PlaneGeometry(big, big), waterMat); sea.rotation.x = -Math.PI / 2; sea.userData.noElev = true;
     const sh = seaEdge + big / 2 - (cxm * seaU[0] + czm * seaU[1]); sea.position.set(cxm + seaU[0] * sh, -0.05, czm + seaU[1] * sh);
-    sea.rotation.z = Math.atan2(seaU[1], seaU[0]); scene.add(sea);
+    sea.rotation.z = Math.atan2(seaU[1], seaU[0]); if (TR) sea.position.set(cxm, TR.sea + 0.15, czm); scene.add(sea);
   }
   const lakePts = [];
-  if (th.lake) {
+  if (th.lake && !realWater) {
     const inward = W.ccw(tid) ? -1 : 1; const off = 70; const sh = new T.Shape();
     for (let j = 0; j < N; j += 6) { const p = rawAt(j / N, inward * off); lakePts.push([p.x, p.z]); j ? sh.lineTo(p.x, -p.z) : sh.moveTo(p.x, -p.z); }
     const lg = new T.ShapeGeometry(sh); lg.rotateX(-Math.PI / 2);
@@ -539,7 +659,8 @@ O3.build = function (tid) {
   }
 
   const inWater = (x, z) => {
-    if (seaU && x * seaU[0] + z * seaU[1] > seaEdge - 10) return true;
+    if (realWater) return fine.waterAt(x, z);
+    if (seaU && (TR ? H(x, z) < TR.sea + 0.4 : x * seaU[0] + z * seaU[1] > seaEdge - 10)) return true;
     if (!lakePts.length) return false; let ins = false;
     for (let i = 0, j = lakePts.length - 1; i < lakePts.length; j = i++) { const [xi, zi] = lakePts[i], [xj, zj] = lakePts[j]; if ((zi > z) !== (zj > z) && x < ((xj - xi) * (z - zi)) / (zj - zi) + xi) ins = !ins; }
     return ins;
@@ -610,14 +731,69 @@ O3.build = function (tid) {
   const tv = []; for (let dd = 0; dd < L; dd += 190) { const sd = (tv.length % 2 ? 1 : -1); const p = at(dd / L, sd * (wd + 12)); if (clearance(p.x, p.z) > W2 + 8) tv.push({ d: dd / L, x: p.x, z: p.z }); }
   const nearTV = (x, z) => tv.some((t) => Math.hypot(t.x - x, t.z - z) < 70);
   // vegetação conforme o lugar
-  O3.vegetation(T, scene, th, { N, at, clearance, wd, W2, nearTV, night, rawAt, inWater });
+  O3.vegetation(T, scene, th, { N, at, clearance, wd, W2, nearTV, night, rawAt, inWater, TR, fine });
+  const realCity = !!(TR && TR.bld.length > 30);
   // cidade, relevo e marcos do lugar
-  O3.scenery(T, scene, th, tex, { tid, N, L, at, rawAt, clearance, farFromTrack, wd, W2, night, bbox: [mnx, mxx, mnz, mxz], waterMat, allow, inWater, seaU, seaEdge });
-  O3.r = { renderer, fx, atm, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex };
+  O3.scenery(T, scene, th, tex, { real: !!TR, realCity, bld: realCity ? TR.bld : null, seaY: TR ? TR.sea : 0, tid, N, L, at, rawAt, clearance, farFromTrack, wd, W2, night, bbox: [mnx, mxx, mnz, mxz], waterMat, allow, inWater, seaU, seaEdge });
+  if (realCity) O3.buildings(T, scene, th, tex, TR, H, night, (x, z) => clearance(x, z) < W2 + 1.5);
+  if (TR) O3.elevate(T, scene.children.filter((o) => !preTrack.has(o)), H);
+  const yAt = (d) => { const f = (((d % 1) + 1) % 1) * N; const a = Math.floor(f) % N, b = (a + 1) % N; return trY[a] + (trY[b] - trY[a]) * (f - Math.floor(f)); };
+  O3.r = { renderer, fx, atm, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex, H, yAt };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null; O3.scCar = null;
   O3.ready = true;
 };
 
+// Água real (mar, baías, lagos, rios largos e piscinas do mapa), cada polígono no seu nível
+O3.waterMeshes = function (T, scene, TR, mat) {
+  for (const w of TR.water) {
+    const sh = new T.Shape(w.rings[0].map(([x, z]) => new T.Vector2(x, -z)));
+    for (const r of w.rings.slice(1)) sh.holes.push(new T.Path(r.map(([x, z]) => new T.Vector2(x, -z))));
+    const g = new T.ShapeGeometry(sh); g.rotateX(-Math.PI / 2);
+    const m = new T.Mesh(g, mat); m.position.y = w.level + 0.05; m.userData.noElev = true; m.receiveShadow = true; scene.add(m);
+  }
+};
+// Lugares para árvores: as mapeadas uma a uma (e fileiras) primeiro, depois pontos sorteados dentro das matas
+O3.treeSpots = function (TR, fine, count) {
+  const out = []; const t = TR.trees;
+  for (let i = 0; i + 1 < t.length; i += 2) out.push({ x: t[i], z: t[i + 1] });
+  if (fine && TR.forest.length) {
+    const g = fine.g; const cells = [];
+    for (const f of TR.forest) O3.raster(g, f.rings, (c) => cells.push(c));
+    for (let k = 0; k < count * 2 && cells.length; k++) { const c = cells[Math.floor(Math.random() * cells.length)]; const ix = c % g.nx, iz = (c - ix) / g.nx; out.push({ x: g.x0 + (ix + Math.random() - 0.5) * g.step, z: g.z0 + (iz + Math.random() - 0.5) * g.step }); }
+  }
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+};
+// Prédios reais (contorno e altura do mapa), extrudados sobre o relevo numa geometria só
+O3.buildings = function (T, scene, th, tex, TR, H, night, onTrack) {
+  const max = O3.quality === 'alta' ? 6000 : 2200; const pal = (th.city && th.city.colors) || ['#d8d2c6', '#c9c2b4', '#e4dfd5', '#bfb8ab', '#d0cbc2'];
+  const pos = [], nor = [], uvs = [], cols = [], idx = []; const col = new T.Color();
+  for (const b of TR.bld.slice(0, max)) {
+    const pts = b.pts; const n = pts.length; if (b.skip || n < 3 || pts.some(([x, z]) => onTrack(x, z))) continue;
+    let lo = 1e9, hi = -1e9; for (const [x, z] of pts) { const y = H(x, z); lo = Math.min(lo, y); hi = Math.max(hi, y); }
+    const y0 = lo - 0.4, y1 = hi + b.h;
+    if (b.col !== -1) { const v = b.col & 0xffff; col.setRGB(((v >> 11) & 31) / 31, ((v >> 5) & 63) / 63, (v & 31) / 31); } else col.set(pal[(Math.abs(Math.round(pts[0][0] * 7 + pts[0][1] * 13))) % pal.length]);
+    // paredes (janelas a cada ~3 m)
+    let u = 0;
+    for (let a = 0; a < n; a++) {
+      const [xa, za] = pts[a], [xb, zb] = pts[(a + 1) % n]; const len = Math.hypot(xb - xa, zb - za); if (len < 0.01) continue;
+      const nx = (zb - za) / len, nz = -(xb - xa) / len; const o = pos.length / 3;
+      pos.push(xa, y0, za, xb, y0, zb, xb, y1, zb, xa, y1, za);
+      for (let k = 0; k < 4; k++) { nor.push(nx, 0, nz); cols.push(col.r, col.g, col.b); }
+      uvs.push(u / 24, 0, (u + len) / 24, 0, (u + len) / 24, (y1 - y0) / 48, u / 24, (y1 - y0) / 48); u += len;
+      idx.push(o, o + 1, o + 2, o, o + 2, o + 3);
+    }
+    // telhado plano
+    const tri = T.ShapeUtils.triangulateShape(pts.map(([x, z]) => new T.Vector2(x, z)), []); const o = pos.length / 3;
+    for (const [x, z] of pts) { pos.push(x, y1, z); nor.push(0, 1, 0); uvs.push(0.02, 0.02); cols.push(col.r * 0.82, col.g * 0.82, col.b * 0.82); }
+    for (const f of tri) idx.push(o + f[0], o + f[2], o + f[1]);
+  }
+  if (!idx.length) return;
+  const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new T.Float32BufferAttribute(nor, 3));
+  g.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2)); g.setAttribute('color', new T.Float32BufferAttribute(cols, 3)); g.setIndex(idx);
+  const mat = new T.MeshLambertMaterial({ map: tex.windows, vertexColors: true, side: T.DoubleSide, ...(night ? { emissiveMap: tex.windows, emissive: new T.Color(0xffffff), emissiveIntensity: 0.9 } : {}) });
+  const m = new T.Mesh(g, mat); m.receiveShadow = true; m.castShadow = O3.quality === 'alta' && !night; m.userData.noElev = true; scene.add(m);
+};
 // Vegetação típica de cada lugar (instanciada para pesar pouco)
 O3.vegetation = function (T, scene, th, c) {
   const { N, at, clearance, wd, W2, nearTV, night } = c;
@@ -637,7 +813,7 @@ O3.vegetation = function (T, scene, th, c) {
     pole.count = lamp.count = k; scene.add(pole, lamp);
   }
   if (!kind || kind === 'none' || dens <= 0) return;
-  const count = Math.round(1100 * dens);
+  const count = c.TR && (c.TR.trees.length || c.TR.forest.length) ? (O3.quality === 'alta' ? 6000 : 2500) : Math.round(1100 * dens);
   let trunkGeo, crownGeo, trunkCol = 0x5a4030, crownCols, crownY, trunkY, extra = null;
   if (kind === 'pine') { trunkGeo = new T.CylinderGeometry(0.22, 0.32, 3, 6); crownGeo = new T.ConeGeometry(2.4, 9, 7); trunkY = 1.5; crownY = 6.5; crownCols = [0x1f4d2a, 0x24572f, 0x2b5e34]; }
   else if (kind === 'palm') { trunkGeo = new T.CylinderGeometry(0.18, 0.3, 9, 6); crownGeo = new T.ConeGeometry(3.4, 1.6, 7); trunkY = 4.5; crownY = 9.2; trunkCol = 0x8a7350; crownCols = [0x3f7a2e, 0x4b8a35]; }
@@ -647,10 +823,13 @@ O3.vegetation = function (T, scene, th, c) {
   const trunk = trunkGeo ? new T.InstancedMesh(trunkGeo, lam({ color: shade(trunkCol) }), count) : null;
   const crown = new T.InstancedMesh(crownGeo, lam({ color: 0xffffff }), count);
   let placed = 0, tries = 0; const col = new T.Color();
+  const real = c.TR && (c.TR.trees.length || c.TR.forest.length) ? O3.treeSpots(c.TR, c.fine, count) : null;
   while (placed < count && tries++ < count * 25) {
-    const j = Math.floor(Math.random() * N); const far = Math.random() < 0.35;
-    const p = at(j / N, (Math.random() < 0.5 ? -1 : 1) * (wd + 10 + Math.random() * (far ? 350 : 110)));
-    if (clearance(p.x, p.z) < wd + 14 || nearTV(p.x, p.z) || (c.inWater && c.inWater(p.x, p.z))) continue;
+    let p;
+    if (real) { if (!real.length) break; p = real.pop(); if (clearance(p.x, p.z) < W2 + 5 || nearTV(p.x, p.z) || c.inWater(p.x, p.z)) continue; }
+    else { const j = Math.floor(Math.random() * N); const far = Math.random() < 0.35;
+      p = at(j / N, (Math.random() < 0.5 ? -1 : 1) * (wd + 10 + Math.random() * (far ? 350 : 110)));
+      if (clearance(p.x, p.z) < wd + 14 || nearTV(p.x, p.z) || (c.inWater && c.inWater(p.x, p.z))) continue; }
     const s = 0.75 + Math.random() * 0.7; q.setFromAxisAngle(up, Math.random() * 6.28);
     sc.set(s, s * (kind === 'dunes' ? 0.25 + Math.random() * 0.3 : 1 + Math.random() * 0.5), s * (kind === 'dunes' ? 1.5 : 1));
     if (trunk) { ps.set(p.x, trunkY * sc.y, p.z); mtx.compose(ps, q, sc); trunk.setMatrixAt(placed, mtx); }
@@ -675,8 +854,8 @@ O3.scenery = function (T, scene, th, tex, c) {
     if (m.north) return { x: cx, z: cz - m.north, ry: 0 };
     const p = m.side ? rawAt(m.at, m.side * (m.off || 0)) : at(m.at, 0); return { x: p.x, z: p.z, ry: Math.atan2(p.tx, p.tz), p };
   };
-  // ---- cidade ----
-  if (th.city) {
+  // ---- cidade (sem os prédios reais do mapa) ----
+  if (th.city && !c.realCity) {
     // cada prédio vira uma caixa com UV proporcional ao tamanho (janelas de ~3 m), tudo numa geometria só
     const ci = th.city; const n = ci.count; const pos = [], nor = [], uvs = [], cols = [], idx = []; const col = new T.Color(); let tries = 0, k = 0;
     const base = new T.BoxGeometry(1, 1, 1); base.translate(0, 0.5, 0);
@@ -715,8 +894,8 @@ O3.scenery = function (T, scene, th, tex, c) {
     }
     scene.add(im); if (caps) scene.add(caps);
   };
-  if (th.mountains) ring(26, 1200, 2600, 450, 1100, night ? 0x2a3340 : 0x5d7062, true);
-  if (th.hills) ring(30, 500, 1600, 60, 220, night ? 0x1f2a22 : new T.Color(th.hillColor || (th.grass ? th.grass[0] : th.ground)).multiplyScalar(0.85).getHex(), false);
+  if (th.mountains && !c.real) ring(26, 1200, 2600, 450, 1100, night ? 0x2a3340 : 0x5d7062, true);
+  if (th.hills && !c.real) ring(30, 500, 1600, 60, 220, night ? 0x1f2a22 : new T.Color(th.hillColor || (th.grass ? th.grass[0] : th.ground)).multiplyScalar(0.85).getHex(), false);
   // ---- iates ----
   if (th.yachts) {
     const n = 40; const hull = new T.BoxGeometry(5, 2.2, 22); hull.translate(0, 1.1, 0); const im = new T.InstancedMesh(hull, lam({ color: 0xf4f6f8 }), n);
@@ -727,13 +906,20 @@ O3.scenery = function (T, scene, th, tex, c) {
     let k = 0; for (let i = 0; i < n; i++) {
       const along = (i % 20 - 10) * 12, row = Math.floor(i / 20) * 30; const x = base.x + Math.cos(ang) * along + Math.cos(ang + Math.PI / 2) * row, z = base.z + Math.sin(ang) * along + Math.sin(ang + Math.PI / 2) * row;
       if (!farFromTrack(x, z, wd + 12)) continue; const s = 0.7 + Math.random() * 0.8;
-      q.setFromAxisAngle(up, -ang); sc.set(s, s, s); ps.set(x, 0, z); mtx.compose(ps, q, sc); im.setMatrixAt(k++, mtx);
+      if (c.real && c.inWater && !c.inWater(x, z)) continue;
+      q.setFromAxisAngle(up, -ang); sc.set(s, s, s); ps.set(x, c.seaY, z); mtx.compose(ps, q, sc); im.setMatrixAt(k++, mtx);
     }
-    im.count = k; scene.add(im);
+    im.count = k; im.userData.noElev = c.real; scene.add(im);
   }
   // ---- marcos ----
   for (const m of th.marks || []) {
-    const { x, z, ry } = posOf(m); const g = new T.Group();
+    let { x, z, ry } = posOf(m); const g = new T.Group();
+    // posição aproximada -> o prédio real (maior área a até 700 m), que sai da lista para não aparecer duas vezes
+    const snapR = { sphere: 70, mbs: 140, stadium: (m.r || 120) + 25, dome: 50, redroof: 190, flames: 130 }[m.type];
+    if (snapR && c.bld) {
+      let best = null; for (const b of c.bld) if (!b.skip && Math.hypot(b.cx - x, b.cz - z) < 700 && (!best || b.area > best.area)) best = b;
+      if (best && best.area > 1500) { x = best.cx; z = best.cz; for (const b of c.bld) if (Math.hypot(b.cx - x, b.cz - z) < snapR) b.skip = true; }
+    }
     if (m.type === 'ferris') {
       const R = (m.h || 90) / 2; const mat = lam({ color: 0xe8ecf0, ...glow(0x88ccff, 0.8) });
       const rim = new T.Mesh(new T.TorusGeometry(R, 0.8, 6, 64), mat); rim.position.y = R + 8; g.add(rim);
@@ -766,8 +952,8 @@ O3.scenery = function (T, scene, th, tex, c) {
       [[-60, 0, 182], [0, -40, 190], [60, 0, 160]].forEach(([dx, dz, h]) => {
         const fl = new T.Mesh(new T.CylinderGeometry(4, 22, h, 12), mat); fl.scale.z = 0.7; fl.position.set(dx, h / 2, dz); fl.rotation.z = dx * 0.0015; g.add(fl);
       });
-      add(g, x, 40, z); // sobre a colina
-      const hill = new T.Mesh(new T.ConeGeometry(320, 40, 16), lam({ color: 0xa89c84 })); hill.position.set(x, 20, z); scene.add(hill);
+      if (c.real) add(g, x, 0, z); // o relevo real já tem a colina
+      else { add(g, x, 40, z); const hill = new T.Mesh(new T.ConeGeometry(320, 40, 16), lam({ color: 0xa89c84 })); hill.position.set(x, 20, z); scene.add(hill); }
     } else if (m.type === 'mbs') {
       const mat = lam({ color: 0xc9d4de, ...glow(0xfff0cc, 0.6) });
       for (let i = 0; i < 3; i++) { const tw = new T.Mesh(new T.BoxGeometry(24, 190, 34), mat); tw.position.set((i - 1) * 50, 95, 0); g.add(tw); }
@@ -1160,10 +1346,11 @@ O3.frame = function (dists, focusId) {
   const host = document.getElementById('o3wrap');
   if (O3.mode === '2d' || !host || !window.THREE || !O3._fxTried || O3.failed) return;
   const R = O3.ctxR || S.wk.race; const tid = W.track().id;
+  if (!O3.terrainLoaded(tid)) return; // o relevo da pista chega em seguida
   if (!O3.ready || O3.trackId !== tid) O3.build(tid);
   if (!O3.ready) return;
   const T = THREE;
-  const { renderer, scene, camera, sun, L, prof, at, pitIn, pitSpan, pitLat } = O3.r;
+  const { renderer, scene, camera, sun, L, prof, at, pitIn, pitSpan, pitLat, yAt } = O3.r;
   const now = performance.now(); const dt = Math.min(0.25, (now - (O3._t || now)) / 1000); O3._t = now;
   const ease = (rate) => 1 - Math.exp(-rate * dt);
   if (renderer.domElement.parentNode !== host) host.appendChild(renderer.domElement);
@@ -1263,7 +1450,8 @@ O3.frame = function (dists, focusId) {
     { const ud0 = m.userData; const tr0 = prevD === undefined ? 0 : ((o.d - prevD + 1.5) % 1 - 0.5) * L;
       if (tr0 > 0.3 && tr0 < 200 && ud0.lastLat !== undefined) ud0.slip = (ud0.slip || 0) + (U.clamp((lat - ud0.lastLat) / tr0, -0.08, 0.08) - (ud0.slip || 0)) * ease(8);
       ud0.lastLat = lat; const k = ud0.slip || 0;
-      m.position.set(p.x, 0, p.z); m.rotation.y = Math.atan2(-(p.tx - p.tz * k), -(p.tz + p.tx * k));
+      m.position.set(p.x, yAt(o.d), p.z); m.rotation.order = 'YXZ'; m.rotation.y = Math.atan2(-(p.tx - p.tz * k), -(p.tz + p.tx * k));
+      m.rotation.x = Math.atan((yAt(o.d + 2.5 / L) - yAt(o.d - 2.5 / L)) / 5); // sobe e desce com a pista
       // arfagem (freada abaixa o bico) e rolagem (carroceria inclina para fora da curva)
       const vv = (dd) => O3.speedAt(prof, dd); const v0 = vv(o.d); const acc = (vv(o.d + 6 / L) ** 2 - vv(o.d - 6 / L) ** 2) / 24;
       const lat_g = v0 * v0 * (O3.r.kap ? O3.r.kap[p0.j] : 0); const moving = R.lap > 0 && !c.dnf && !o.pit;
@@ -1289,7 +1477,7 @@ O3.frame = function (dists, focusId) {
   { const st = O3.sc; const m = O3.scCar; const ud = m.userData;
     const lat = st.phase === 'park' ? pitLat : st.phase === 'pit' ? pitLat * Math.max(0, Math.min(1, st.k / 0.15)) : 0;
     const d = st.phase === 'park' ? pitIn + pitSpan * 0.93 : st.d;
-    const q = at(d, 0); m.position.set(q.x - q.tz * lat, 0, q.z + q.tx * lat); m.rotation.y = Math.atan2(-q.tx, -q.tz);
+    const q = at(d, 0); m.position.set(q.x - q.tz * lat, yAt(d), q.z + q.tx * lat); m.rotation.order = 'YXZ'; m.rotation.y = Math.atan2(-q.tx, -q.tz); m.rotation.x = Math.atan((yAt(d + 2.5 / L) - yAt(d - 2.5 / L)) / 5);
     const on = st.phase === 'out' || st.phase === 'in';
     const blink = Math.floor(now / 230) % 2;
     ud.barL.material.color.setHex(on ? (blink ? 0xffb000 : 0x3a2200) : 0x2a2a2a); ud.barR.material.color.setHex(on ? (blink ? 0x3a2200 : 0xffb000) : 0x2a2a2a);
@@ -1351,8 +1539,8 @@ O3.frame = function (dists, focusId) {
         const jr = Math.floor((((focus.d - dist / L) % 1 + 1) % 1) * O3.r.N) % O3.r.N;
         const lim = Math.min(O3.r.wallIn, O3.r.allow[lat >= 0 ? 1 : -1][jr]) - 1.6; // muro real naquele trecho
         if (!focus.pit && Math.abs(lat) > lim) { const fix = Math.sign(lat) * lim - lat; cx += nx * fix; cz += nz * fix; }
-        camera.position.set(cx, 2.9, cz);
-        camera.lookAt(car.position.x - sy * 7, 1.0, car.position.z - cy * 7); camera.fov = 64;
+        camera.position.set(cx, yAt(focus.d - dist / L) + 2.9, cz);
+        camera.lookAt(car.position.x - sy * 7, yAt(focus.d + 7 / L) + 1.0, car.position.z - cy * 7); camera.fov = 64;
       } else if (mode === 'tv') {
         const tv = O3.r.tv; let cur = O3.tvIdx !== null ? tv[O3.tvIdx] : null;
         const rel = (st) => ((st.d - focus.d + 1.5) % 1 - 0.5) * L; // >0: câmera à frente do carro
@@ -1360,13 +1548,13 @@ O3.frame = function (dists, focusId) {
           let bi = 0, bd = 1e9; tv.forEach((st, i) => { const r = rel(st); if (r > 20 && r < bd) { bd = r; bi = i; } }); O3.tvIdx = bi; cur = tv[bi];
         }
         const dist = Math.hypot(cur.x - car.position.x, cur.z - car.position.z);
-        camera.position.set(cur.x, 12, cur.z); camera.lookAt(car.position.x, 0.8, car.position.z);
+        camera.position.set(cur.x, O3.r.H(cur.x, cur.z) + 12, cur.z); camera.lookAt(car.position.x, car.position.y + 0.8, car.position.z);
         camera.fov = U.clamp(2 * Math.atan(11 / Math.max(1, dist)) * 180 / Math.PI, 6, 55);
       }
     }
     camera.updateProjectionMatrix();
     // sombra acompanha o carro em foco
-    { const sdv = O3.r.atm.sunDir; sun.position.set(car.position.x + sdv.x * 160, Math.max(60, sdv.y * 160), car.position.z + sdv.z * 160); } sun.target.position.copy(car.position); sun.target.updateMatrixWorld();
+    { const sdv = O3.r.atm.sunDir; sun.position.set(car.position.x + sdv.x * 160, car.position.y + Math.max(60, sdv.y * 160), car.position.z + sdv.z * 160); } sun.target.position.copy(car.position); sun.target.updateMatrixWorld();
   }
   if (O3.r.fx) O3.r.fx.comp.render(); else renderer.render(scene, camera);
   // HUD
