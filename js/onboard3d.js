@@ -1,6 +1,7 @@
 // Vista 3D da corrida (onboard e perseguição) sobre o traçado real.
 // Também calcula o perfil de velocidade de cada pista, usado pelo mapa 2D e pelo 3D.
-const O3 = { mode: '2d', ready: false, loading: false, failed: false, trackId: null, cars: {}, lat: {}, camPos: null, camLook: null };
+// CAR_K: escala dos carros na corrida; CAR_EDGE: quanto o centro do carro fica para dentro da linha branca no limite (rodas em cima da zebra)
+const O3 = { CAR_K: 1.12, CAR_EDGE: 0.45, mode: '2d', ready: false, loading: false, failed: false, trackId: null, cars: {}, lat: {}, camPos: null, camLook: null };
 // three.js r128: cópia local em vendor/ (funciona sem internet); a CDN fica de reserva
 O3.LIB = ['vendor/three/three.min.js', 'https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js'];
 O3.STREET = ['mon', 'sgp', 'aze', 'lvg', 'sau', 'mia', 'mad', 'can'];
@@ -34,6 +35,20 @@ O3.curvature = function (pts, ds, sigmaM) {
   for (let i = 0; i < N; i++) { let acc = 0; for (let k = -R; k <= R; k++) acc += d[(i + k + N) % N] * wts[k + R]; out[i] = acc / ws; }
   return out; // >0: curva para o lado da normal (-tz, tx)
 };
+// trajetória de menor curvatura (como o piloto faz: abre na entrada, toca a zebra de dentro no ápice e abre na saída):
+// "elástico" puxado entre vizinhos cada vez mais próximos, preso entre as bordas lo..hi (desvio lateral, + = direita)
+O3.minCurv = function (P, tang, lo, hi, ds) {
+  const N = P.length; const n = new Float64Array(N); const X = P.map((p) => [p[0], p[1]]);
+  for (const m of [120, 60, 30, 15, 8, 4]) { const s = Math.max(1, Math.round(m / ds));
+    for (let it = 0; it < 30; it++) for (let j = 0; j < N; j++) { const a = X[(j - s + N) % N], b = X[(j + s) % N]; const nx = -tang[j][1], nz = tang[j][0];
+      const v = U.clamp(((a[0] + b[0]) / 2 - P[j][0]) * nx + ((a[1] + b[1]) / 2 - P[j][1]) * nz, lo[j], hi[j]); n[j] = v; X[j][0] = P[j][0] + nx * v; X[j][1] = P[j][1] + nz * v; } }
+  return n;
+};
+// aderência e potência de um F1 em função da velocidade (m/s): curva com mais carga aerodinâmica quanto mais rápido;
+// freada de ~2,5 g nas lentas a ~5 g a 300 km/h; aceleração limitada pela tração em baixa e pela potência e arrasto em alta
+O3.vCorner = (k) => { k = Math.abs(k); return k <= 0.0061 ? 95 : Math.min(95, Math.sqrt(26 / (k - 0.006))); }; // a lateral = 26 + 0,006·v² (3 g a 100 km/h, 4,5 g a 200)
+O3.aBrake = (v) => 22 + 0.0045 * v * v;
+O3.aAcc = (v) => Math.max(0.3, Math.min(11, 940 / Math.max(v, 1)) - 0.00135 * v * v);
 O3.profile = function (tid) {
   if (O3._prof[tid]) return O3._prof[tid];
   const tr = DATA.TRACKS.find((t) => t.id === tid) || { km: 5 };
@@ -41,11 +56,23 @@ O3.profile = function (tid) {
   const k = tr.km * 1000 / len; const ds = tr.km * 1000 / N;
   const P = pts.map(([x, y]) => [x * k, y * k]);
   const kap = O3.curvature(P, ds, 16);
-  const v = new Float64Array(N);
-  for (let i = 0; i < N; i++) v[i] = Math.max(16, Math.min(93, Math.sqrt(40 / Math.max(1e-6, Math.abs(kap[i]))))); // ~4,7 g lateral; 58–335 km/h
+  // vGeo: perfil antigo, só para o cenário (onde há curva, zebra, escape), para não mudar a cara das pistas
+  const vGeo = new Float64Array(N);
+  for (let i = 0; i < N; i++) vGeo[i] = Math.max(16, Math.min(93, Math.sqrt(40 / Math.max(1e-6, Math.abs(kap[i])))));
   for (let pass = 0; pass < 2; pass++) {
-    for (let i = 1; i < N * 2; i++) { const j = i % N, p = (i - 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[p] * v[p] + 2 * 11 * ds)); }  // aceleração
-    for (let i = N * 2; i > 0; i--) { const j = i % N, nx = (i + 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[nx] * v[nx] + 2 * 42 * ds)); } // frenagem
+    for (let i = 1; i < N * 2; i++) { const j = i % N, p = (i - 1) % N; vGeo[j] = Math.min(vGeo[j], Math.sqrt(vGeo[p] * vGeo[p] + 2 * 11 * ds)); }
+    for (let i = N * 2; i > 0; i--) { const j = i % N, nx = (i + 1) % N; vGeo[j] = Math.min(vGeo[j], Math.sqrt(vGeo[nx] * vGeo[nx] + 2 * 42 * ds)); }
+  }
+  // v: velocidade dos carros, na curvatura da trajetória ideal (largura real de cada pista) e com freada/aceleração de F1
+  const tg = P.map((_, i) => { const a = P[(i - 1 + N) % N], b = P[(i + 1) % N]; const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / l, (b[1] - a[1]) / l]; });
+  const circ = DATA.CIRCUITS[tid] || {}; const nV = circ.wl ? circ.wl.length : 0; const wv = (arr, i) => (nV ? U.clamp(arr[Math.floor((i / N) * nV) % nV], 3.6, 9.5) : 6) - O3.CAR_EDGE;
+  const nl = O3.minCurv(P, tg, Array.from({ length: N }, (_, i) => -wv(circ.wl, i)), Array.from({ length: N }, (_, i) => wv(circ.wr, i)), ds);
+  const kapL = O3.curvature(P.map((p, i) => [p[0] - tg[i][1] * nl[i], p[1] + tg[i][0] * nl[i]]), ds, 12);
+  const v = new Float64Array(N);
+  for (let i = 0; i < N; i++) v[i] = Math.max(16, O3.vCorner(kapL[i]));
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < N * 2; i++) { const j = i % N, p = (i - 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[p] * v[p] + 2 * O3.aAcc(v[p]) * ds)); }
+    for (let i = N * 2; i > 0; i--) { const j = i % N, nx = (i + 1) % N; v[j] = Math.min(v[j], Math.sqrt(v[nx] * v[nx] + 2 * O3.aBrake(v[nx]) * ds)); }
   }
   const tau = new Float64Array(N + 1); let t = 0;
   for (let i = 0; i < N; i++) { tau[i] = t; t += ds / v[i]; }
@@ -56,7 +83,7 @@ O3.profile = function (tid) {
   while (back < maxB && Math.abs(kap[(N - back - 1) % N]) < 1 / 300) back++;
   back = Math.max(back, minB);
   const pitInD = 1 - back / N, pitInT = tau[N - back];
-  return (O3._prof[tid] = { N, v, tau, lapTime: t, len: tr.km * 1000, pitInD, pitInT });
+  return (O3._prof[tid] = { N, v, vGeo, tau, lapTime: t, len: tr.km * 1000, pitInD, pitInT });
 };
 // fração de tempo da volta → fração de distância
 O3.toDist = function (prof, f) {
@@ -516,12 +543,10 @@ O3.build = function (tid) {
       for (let j = 0; j < N; j++) { let m = 99; for (let d = -ew; d <= ew; d++) m = Math.min(m, L0[(j + d + N) % N]); arr[j] = Math.min(arr[j], m); } } }
   // trajetória ideal: por fora antes da curva, por dentro no ápice, por fora na saída
   const line = new Float32Array(N); const lineK = circ.src === 'telemetria' ? 0.3 : 1; // a telemetria já é a trajetória dos carros
-  { const ks = O3.curvature(P, ds3, 22); const sh = Math.max(1, Math.round(45 / ds3));
-    for (let j = 0; j < N; j++) { const v = ks[j] - 0.5 * (ks[(j + sh) % N] + ks[(j - sh + N) % N]); const a = Math.tanh(v * 140); line[j] = a * ((a > 0 ? wR(j) : wL(j)) - 1.3) * lineK; }
-    const sw = Math.max(1, Math.round(15 / ds3));
-    for (let pass = 0; pass < 2; pass++) { const t = Float32Array.from(line); for (let j = 0; j < N; j++) { let acc = 0; for (let d = -sw; d <= sw; d++) acc += t[(j + d + N) % N]; line[j] = acc / (2 * sw + 1); } } }
+  { const lo = new Float64Array(N), hi = new Float64Array(N); for (let j = 0; j < N; j++) { lo[j] = -(wL(j) - O3.CAR_EDGE); hi[j] = wR(j) - O3.CAR_EDGE; }
+    const nl = O3.minCurv(P, tang, lo, hi, ds3); for (let j = 0; j < N; j++) line[j] = nl[j] * lineK; }
   const prof = O3.profile(tid);
-  const vAt = (i) => O3.speedAt(prof, i / N);
+  const vAt = (i) => prof.vGeo[Math.floor((i / N) * prof.N) % prof.N]; // cenário: perfil geométrico
   const at = (d, lat = 0) => {
     const f = (((d % 1) + 1) % 1) * N; const i = Math.floor(f) % N, j = (i + 1) % N, u = f - Math.floor(f);
     const x = P[i][0] + (P[j][0] - P[i][0]) * u, z = P[i][1] + (P[j][1] - P[i][1]) * u;
@@ -570,7 +595,7 @@ O3.build = function (tid) {
   ribbon((j) => -wL(j), wR, 0.02, 0.02, asphM, 9);
   // borracha acumulada na trajetória ideal
   const rubM = new T.MeshBasicMaterial({ map: tex.rubber, transparent: true, depthWrite: false, opacity: night ? 0.55 : 0.75, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
-  ribbon((j) => line[j] * 0.85 - 1.3, (j) => line[j] * 0.85 + 1.3, 0.024, 0.024, rubM, 18, 0, 1, { shadow: true });
+  ribbon((j) => line[j] - 1.1, (j) => line[j] + 1.1, 0.024, 0.024, rubM, 18, 0, 1, { shadow: true });
   const white = lam({ color: 0xf0f0f0, side: T.DoubleSide });
   ribbon((j) => wR(j) - 0.4, (j) => wR(j) - 0.15, 0.03, 0.03, white, 50); ribbon((j) => -wL(j) + 0.15, (j) => -wL(j) + 0.4, 0.03, 0.03, white, 50);
   const kerbMat = lam({ map: tex.kerb, side: T.DoubleSide });
@@ -1724,18 +1749,18 @@ O3.frame = function (dists, focusId) {
   const { wR, wL, line } = O3.r;
   const dtSim = dt * (UI.speed || 0);
   O3.pers = O3.pers || {}; O3.side = O3.side || {};
-  const bound = (o, lat) => (o.pit ? o.pitLat : U.clamp(lat, -(wL(o.j) - 1.12), wR(o.j) - 1.12));
+  const bound = (o, lat) => (o.pit ? o.pitLat : U.clamp(lat, -(wL(o.j) - O3.CAR_EDGE), wR(o.j) - O3.CAR_EDGE));
   for (const o of live) if (o.pit) { o.j = at(o.d).j; o.lat = o.pitLat; }
   for (const o of onTrack) {
     o.j = at(o.d).j; const id = o.c.id;
-    if (O3.pers[id] === undefined) O3.pers[id] = (Math.random() - 0.5) * 0.9;
-    let target = line[o.j] * 0.85 + O3.pers[id];
+    if (O3.pers[id] === undefined) O3.pers[id] = (Math.random() - 0.5) * 0.5;
+    let target = line[o.j] + O3.pers[id]; // trajetória ideal, com pequena variação de cada piloto
     if (R.lap === 0) target = (o.c.grid % 2 ? -1.8 : 1.8); // grid escalonado
     if (o.c.dnf) target = (O3.lat[id] || 0) >= 0 ? 99 : -99; // carro quebrado encosta no canto
     const cur = O3.lat[id];
     o.lat = bound(o, cur === undefined ? target : cur + (target - cur) * (1 - Math.exp(-(o.c.dnf ? 0.8 : 1.4) * dtSim)));
   }
-  const CW = 2.35, LEN = 6.0, FAR = 14; // largura do carro + folga; comprimento; distância em que começa a abrir
+  const K = O3.CAR_K, CW = 2.35 * K, LEN = 6.0 * K, FAR = 14 * K; // largura do carro + folga; comprimento; distância em que começa a abrir
   const smooth = (x) => { const t = U.clamp((x - LEN) / (FAR - LEN), 0, 1); return 1 - t * t * (3 - 2 * t); };
   // distância real entre os dois: por dentro da curva o caminho é mais curto
   const wpos = (d, lat) => { const q = at(d, 0); return [q.x - q.tz * lat, q.z + q.tx * lat]; };
@@ -1779,7 +1804,7 @@ O3.frame = function (dists, focusId) {
     // conferência final no mundo (retângulos girados, vale para curvas de 90° e grampos): se ainda encosta, recua
     const rect = (o) => { const q = at(o.d, 0); return { x: q.x - q.tz * o.lat, z: q.z + q.tx * o.lat, u: [q.tx, q.tz], v: [-q.tz, q.tx] }; };
     const hit = (A, B) => { const a = rect(A), b = rect(B); if (Math.hypot(a.x - b.x, a.z - b.z) > 7) return false;
-      for (const ax of [a.u, a.v, b.u, b.v]) { const pr = (r) => Math.abs(r.u[0] * ax[0] + r.u[1] * ax[1]) * 2.75 + Math.abs(r.v[0] * ax[0] + r.v[1] * ax[1]) * 1.0;
+      for (const ax of [a.u, a.v, b.u, b.v]) { const pr = (r) => (Math.abs(r.u[0] * ax[0] + r.u[1] * ax[1]) * 2.75 + Math.abs(r.v[0] * ax[0] + r.v[1] * ax[1]) * 1.0) * K;
         if (Math.abs((b.x - a.x) * ax[0] + (b.z - a.z) * ax[1]) > pr(a) + pr(b)) return false; } return true; };
     for (let i = 1; i < trk.length; i++) for (let j = 0; j < i; j++) { let n = 0; while (n++ < 25 && hit(trk[j], trk[i])) trk[i].d -= 0.4 / L; } }
   O3.side = sides;
@@ -1789,7 +1814,7 @@ O3.frame = function (dists, focusId) {
   const camPos = camera.position;
   for (const o of live) {
     const c = o.c;
-    if (!O3.cars[c.id]) { const mates = R.cars.filter((x) => x.team === c.team).map((x) => String(x.id)).sort(); O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color, { tcam: mates.indexOf(String(c.id)) === 1, number: O3.carNumber(G.driver(c.id).name) }); scene.add(O3.cars[c.id]); }
+    if (!O3.cars[c.id]) { const mates = R.cars.filter((x) => x.team === c.team).map((x) => String(x.id)).sort(); O3.cars[c.id] = O3.makeCar(c.team, G.team(c.team).color, { tcam: mates.indexOf(String(c.id)) === 1, number: O3.carNumber(G.driver(c.id).name) }); O3.cars[c.id].scale.setScalar(O3.CAR_K); scene.add(O3.cars[c.id]); }
     const m = O3.cars[c.id]; const lat = O3.lat[c.id] || 0; const p0 = at(o.d, 0); const p = { x: p0.x - p0.tz * lat, z: p0.z + p0.tx * lat, tx: p0.tx, tz: p0.tz };
     const prevD = m.userData.lastD;
     // guinada: o carro aponta para onde está indo (inclui a troca de faixa)
