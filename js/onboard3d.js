@@ -400,7 +400,7 @@ O3.atmos = function (T, renderer, scene, th) {
     }, false);
     const tint = th.time === 'dusk' ? 0xffc2a0 : th.time === 'overcast' ? 0xd8dde2 : 0xffffff;
     const cm = new T.SpriteMaterial({ map: ct, color: tint, transparent: true, depthWrite: false, fog: false, opacity: th.time === 'overcast' ? 0.95 : 0.8 });
-    const nC = th.time === 'overcast' ? 60 : 26;
+    const nC = th.clouds != null ? th.clouds : th.time === 'overcast' ? 60 : 26;
     for (let i = 0; i < nC; i++) { const sp = new T.Sprite(cm); const a = Math.random() * 6.28, r = 1800 + Math.random() * 1600; sp.position.set(Math.cos(a) * r, 300 + Math.random() * 520, Math.sin(a) * r); const sc = 700 + Math.random() * 900; sp.scale.set(sc, sc * 0.42, 1); sp.renderOrder = -9; scene.add(sp); }
   }
   // mapa de ambiente para reflexos (gerado uma vez a partir do próprio céu e de um "chão" da cor do lugar)
@@ -612,8 +612,10 @@ O3.build = function (tid) {
   for (const sd of [1, -1]) {
     const arr = allow[sd];
     for (let j = 0; j < N; j++) {
-      const zj = zoneOf(j); const g0 = zj && zj.gap != null ? zj.gap : gap[0];
+      const zj = zoneOf(j); const zg = zj && (sd > 0 ? zj.gapR : zj.gapL); const g0 = zg != null ? zg : zj && zj.gap != null ? zj.gap : gap[0];
       const base = (sd > 0 ? wR(j) : wL(j)); let l = base + (isCorner(j) && outerSide(j) === sd ? Math.max(g0, gap[1]) : g0);
+      // muro muito recuado (Xangai): por dentro das curvas fechadas não passa do raio, senão o muro dá a volta e fica de costas
+      if (g0 > 15 && isCorner(j) && outerSide(j) !== sd) l = Math.min(l, Math.max(base + 2, 0.6 / Math.max(1e-4, Math.abs(kap3[j]))));
       for (const pa of th.paint || []) if (pa.kerb && pa.side === sd && inZ(pa, j / N)) l = Math.max(l, base + kerbW + pa.w + 0.6); // área pintada inteira antes do muro
       const skip = near(j, spanS); const minL = base + 1.8;
       while (l > minL) { const q = at(j / N, sd * l); if (clearance(q.x, q.z, skip) >= W2 + 3) break; l -= 1.2; }
@@ -740,7 +742,7 @@ O3.build = function (tid) {
       g.fillStyle = bn.fg || '#ffffff'; g.font = 'bold 64px sans-serif'; g.fillText(bn.txt, w / 2, h / 2 + 4, w * 0.6);
       if (bn.sub) { g.fillStyle = bn.sub2 || '#7fd3f7'; g.font = 'bold 34px sans-serif'; g.fillText(bn.sub, w * 0.11, h / 2 + 2, w * 0.18); g.fillText(bn.sub, w * 0.89, h / 2 + 2, w * 0.18); }
       g.fillStyle = 'rgba(255,255,255,.85)'; g.fillRect(0, 0, w, 3); g.fillRect(0, h - 3, w, 3); });
-    const j = Math.floor(((f % 1) + 1) % 1 * N) % N; const p = at(f), gw = Math.max(allow[1][j], allow[-1][j]) + 0.6; const gm = lam({ color: 0x2a2d33 });
+    const j = Math.floor(((f % 1) + 1) % 1 * N) % N; const p = at(f), gw = bn.span || Math.max(allow[1][j], allow[-1][j]) + 0.6; const gm = lam({ color: 0x2a2d33 }); // span: meia largura do pórtico (m)
     const grp = new T.Group(); for (const x of [-gw, gw]) { const post = new T.Mesh(new T.BoxGeometry(0.45, 9.6, 0.45), gm); post.position.set(x, 4.8, 0); grp.add(post); }
     const beam = new T.Mesh(new T.BoxGeometry(gw * 2, 1.9, 0.5), [gm, gm, gm, gm, lam({ map: bt }), lam({ map: bt })]); beam.position.set(0, 8.4, 0); grp.add(beam);
     grp.position.set(p.x, 0, p.z); grp.rotation.y = Math.atan2(p.tx, p.tz); grp.children.forEach((m) => (m.castShadow = true)); scene.add(grp);
@@ -898,12 +900,16 @@ O3.build = function (tid) {
     } else { const bt = tex.building.clone(); bt.needsUpdate = true; bt.repeat.set(Math.max(1, lenB / 40), 1); const b = new T.Mesh(new T.BoxGeometry(14, 16, lenB), [lam({ map: bt }), lam({ map: bt }), lam({ color: 0xcfd4da }), lam({ color: 0x9aa1aa }), lam({ map: tex.building }), lam({ map: tex.building })]); b.position.set(p.x, 8, p.z); b.rotation.y = Math.atan2(p.tx, p.tz); b.castShadow = true; scene.add(b); }
   }
   // arquibancadas: reta principal e curvas lentas mais conhecidas
-  const crowdMat = lam({ map: tex.crowd }); const standMat = lam({ color: 0x8b929c }); const standRoof = th.standRoof ? lam({ color: th.standRoof }) : standMat; const bigRoof = lam({ color: th.standRoof || 0xdfe3e8, emissive: 0x4a4f56 }); // por baixo fica claro, sem o reflexo verde do chão
+  const crowdMat = lam({ map: tex.crowd }); const standMat = lam({ color: 0x8b929c }); const standRoof = th.standRoof ? lam({ color: th.standRoof }) : standMat; const bigCM = new Map(); const bigCrowd = (len) => { const k = Math.round(len / 10); if (!bigCM.has(k)) { const t = tex.crowd.clone(); t.needsUpdate = true; t.wrapS = t.wrapT = T.RepeatWrapping; t.repeat.set(Math.max(1, len / 40), 0.15); bigCM.set(k, lam({ map: t })); } return bigCM.get(k); }; // público em escala real
+  const bigRoof = lam({ color: th.standRoof || 0xdfe3e8, emissive: 0x4a4f56 }); // por baixo fica claro, sem o reflexo verde do chão
   const stand = (d, sd, lenM, rows) => { // rows (standsAt): grande arquibancada fixa, subindo para longe da pista a partir de logo atrás do muro
     const big = rows > 0, nr = rows || 4, dz = big ? 3.4 : -3.4;
     const p = at(d, sd * (Math.max(allow[sd > 0 ? 1 : -1][at(d).j], wd) + (big ? 8 : 14))); if (clearance(p.x, p.z) < W2 + (big ? 7 : 14)) return;
+    if (big) { const q = at(d); const ox = sd * -q.tz, oz = sd * q.tx; // a área inteira da arquibancada precisa ficar longe da pista
+      for (let u = -lenM / 2; u <= lenM / 2; u += 10) for (let v = 0; v <= nr * 3.4; v += 6) if (clearance(p.x + q.tx * u + ox * v, p.z + q.tz * u + oz * v, null, 3) < W2 + 5) return; }
     const g = new T.Group();
-    for (let r = 0; r < nr; r++) { const step = new T.Mesh(new T.BoxGeometry(lenM, 1.6, 4), r === nr - 1 ? standMat : crowdMat); step.position.set(0, 0.8 + r * 1.6, r * dz); g.add(step); }
+    const cm = big ? bigCrowd(lenM) : crowdMat;
+    for (let r = 0; r < nr; r++) { const step = new T.Mesh(new T.BoxGeometry(lenM, 1.6, 4), r === nr - 1 ? standMat : cm); step.position.set(0, 0.8 + r * 1.6, r * dz); g.add(step); }
     if (big) { const back = new T.Mesh(new T.BoxGeometry(lenM, nr * 1.6 + 3, 0.6), standMat); back.position.set(0, (nr * 1.6 + 3) / 2, nr * dz); g.add(back); }
     const roof = new T.Mesh(new T.BoxGeometry(lenM, 0.4, big ? nr * 3.4 + 2 : 16), big ? bigRoof : standRoof); roof.position.set(0, big ? nr * 1.6 + 3 : 9, big ? nr * 1.7 - 1 : -5); g.add(roof);
     g.position.set(p.x, 0, p.z); g.rotation.y = Math.atan2(p.tx, p.tz) + (sd > 0 ? -Math.PI / 2 : Math.PI / 2); g.children.forEach((m) => { m.castShadow = true; m.receiveShadow = true; }); scene.add(g);
