@@ -15,7 +15,7 @@
 // wallLine: faixa pintada no pé do muro; wallAds: placas do muro [fundo, letra, texto]; laneDash: tracejado de via pública;
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
 // zones: [{ a, b, L, R: placas de cada lado, gap (ou gapL/gapR): m até o muro, h: altura das placas }]; clouds: nº de nuvens; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
-// sky: { top, mid, hor } cores do céu; adBack: verso liso nas placas; xBridge: { bg, fg, txt } ponte no cruzamento em desnível; bldStands: [[índice do prédio do mapa, altura, cobertura]];
+// sky: { top, mid, hor } cores do céu; adBack: verso liso nas placas; elevScale: multiplica o desnível da pista; xBridge: { bg, fg, txt } ponte no cruzamento em desnível; bldStands: [[índice do prédio do mapa, altura, cobertura]];
 // kerbEdge: faixa clara junto à zebra; noSausage: sem salsichas; openInside: sem muro por dentro das curvas; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
 // distBoards: frações das tomadas de curva com placas 200/150/100/50; city.always: horizonte sintético mesmo com prédios do mapa;
 // standsAt: [fração, lado, comprimento, degraus]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
@@ -82,7 +82,7 @@ DATA.THEMES = {
     city: { dir: 'L', dist: 2000, count: 170, h: [70, 160], colors: ['#d2d5da', '#bfc4cb', '#e0ddd6'], always: true } },
   // Suzuka conforme o onboard da pole de 2026: placas de cada trecho, escapes pintados, pórticos, ponte do cruzamento e
   // as arquibancadas cobertas (prédios do mapa que viram arquibancada); céu claro enevoado e grama seca de março
-  jpn: { kerb: ['#d6262e', '#ffffff'], clouds: 4, fenceAll: true, adBack: true, noTecpro: true, noSausage: true, runoff: 'gravel',
+  jpn: { kerb: ['#d6262e', '#ffffff'], clouds: 4, fenceAll: true, adBack: true, elevScale: 1.3, noTecpro: true, noSausage: true, runoff: 'gravel',
     sky: { top: 0x7f9dbd, mid: 0xbccad6, hor: 0xe3e4e0 }, fogFar: 2600, time: 'day',
     ground: '#9a9466', grass: ['#a39c6b', '#aba476'], trees: 'decid', treeDensity: 0.8, treeScale: 1.2,
     crowd: ['#ececec', '#3b3f46', '#d71920', '#2c4a7a', '#e9e2d0', '#1d1d1d'], standRoof: '#e8eaec',

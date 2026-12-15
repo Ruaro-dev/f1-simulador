@@ -481,6 +481,7 @@ O3.build = function (tid) {
   // relevo real: altura da pista em cada estação (telemetria da F1) e terreno ao redor; sem dados, plana
   const TR = O3.terrainData(tid); const trY = new Float32Array(N); let xing = null; // xing: { up, lo } estações do cruzamento em desnível
   if (TR) { const M = TR.track.length; for (let j = 0; j < N; j++) { const f = (j / N) * M, a = Math.floor(f) % M, b = (a + 1) % M; trY[j] = TR.track[a] + (TR.track[b] - TR.track[a]) * (f - Math.floor(f)); }
+    if (th.elevScale) { const m = trY.reduce((q, v) => q + v, 0) / N; for (let j = 0; j < N; j++) trY[j] = m + (trY[j] - m) * th.elevScale; } // elevScale: realça o sobe e desce (a telemetria suavizada achata as rampas)
     // cruzamento em desnível (ponte de Suzuka): a telemetria suavizada achata o pico; garante ~7 m de vão livre
     const far = Math.round(N * 0.05); let bi = -1, bj = -1, bd = 8;
     for (let i = 0; i < N; i += 2) for (let j = i + far; j < Math.min(N, i + N - far); j += 2) { const d = Math.hypot(P[i][0] - P[j][0], P[i][1] - P[j][1]); if (d < bd) { bd = d; bi = i; bj = j; } }
@@ -639,7 +640,8 @@ O3.build = function (tid) {
   if (th.openInside) { const ew = Math.ceil(25 / ds3); for (let i = 0; i < N; i++) if (isCorner(i)) { const sd = -outerSide(i); for (let d = -ew; d <= ew; d++) open[sd][(i + d + N) % N] = 1; } }
   if (th.openInside) for (const sd of [1, -1]) { const o = open[sd]; const s0 = o.indexOf(1); if (s0 < 0) continue; // sem pedaços de muro soltos (< 60 m) entre duas aberturas
     for (let k = 0, run = 0; k <= N; k++) { const i = (s0 + k) % N; if (k < N && !o[i]) { run++; continue; } if (run && run * ds3 < 60) for (let r = 1; r <= run; r++) o[(i - r + N) % N] = 1; run = 0; } }
-  const wOn = (sd) => (i) => !inTun(i) && !open[sd][i];
+  const ubr = new Uint8Array(N); if (th.xBridge && xing) { const r = Math.ceil(18 / ds3); for (let d = -r; d <= r; d++) ubr[(xing.lo + d + N) % N] = 1; } // sem tela atravessando a ponte, na pista de baixo
+  const wOn = (sd) => (i) => !inTun(i) && !open[sd][i] && !ubr[i];
   // escape: asfalto (com faixas pintadas, se houver) ou brita do lado de fora das curvas
   const asphRun = lam({ map: th.stripes ? tex.stripes : tex.runoff, side: T.DoubleSide });
   const gravelMat = lam({ map: tex.gravel, side: T.DoubleSide });
