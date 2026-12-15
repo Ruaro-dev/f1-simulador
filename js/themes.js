@@ -16,7 +16,8 @@
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
 // zones: [{ a, b, L, R: placas de cada lado, gap: m até o muro }]; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
 // kerbEdge: faixa clara junto à zebra; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
-// standsAt: [fração, lado, comprimento]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
+// distBoards: frações das tomadas de curva com placas 200/150/100/50; city.always: horizonte sintético mesmo com prédios do mapa;
+// standsAt: [fração, lado, comprimento, degraus]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
 // marks: marcos { type, at: fração da volta, side: +1 direita / -1 esquerda (sentido da corrida), off: metros }
 DATA.THEMES = {
   // Albert Park conforme o onboard da pole de 2026: cores das placas de cada trecho, escapes pintados, pórticos e arquibancadas
@@ -45,8 +46,39 @@ DATA.THEMES = {
     standsAt: [[0.06, -1, 120], [0.20, -1, 90], [0.33, -1, 80], [0.42, -1, 80], [0.52, 1, 120], [0.64, -1, 100], [0.66, 1, 80], [0.79, -1, 60], [0.88, 1, 120], [0.95, -1, 150], [0.985, -1, 150]],
     standRoof: '#eef0f2', treeScale: 1.9, fogFar: 6500, time: 'day', ground: '#46763a', grass: ['#457a35', '#4e863c'], trees: 'decid', treeDensity: 0.8, lake: true, crowd: ['#ffffff', '#ffd400', '#1e4fa8', '#d71920'],
     city: { dir: 'N', dist: 3200, count: 60, h: [40, 220], colors: ['#9aa4b0', '#c3c9d1', '#6f7a88'] } },
-  chn: { time: 'overcast', ground: '#5a8740', grass: ['#5b8a42', '#659449'], runoff: 'asphalt', trees: 'shrub', treeDensity: 0.3, crowd: ['#d71920', '#ffd400', '#ffffff'],
-    marks: [{ type: 'wings', at: 0.995, side: -1, off: 60 }], city: { dist: 2200, count: 40, h: [30, 120], colors: ['#a8adb4', '#8c939c'] } },
+  // Xangai conforme o onboard da pole de 2026: placas de cada trecho, escapes pintados, pórticos, grandes arquibancadas e o horizonte de Anting
+  // (as cores e a ordem são as reais; os textos das placas são neutros, sem marcas)
+  chn: { kerb: ['#d6262e', '#ffffff'], wallGap: [7, 18], fenceAll: true, runoff: 'asphalt', runoffColor: '#8f8d88', noTecpro: true,
+    wallAds: [['#15151e', '#ffffff', 'SHANGHAI']],
+    zones: (() => { const x4 = (...a) => [0, 1, 2, 3].map((i) => a[i % a.length]);
+      const hnk = x4(['#1c7a3c', '#ffffff', 'SHANGHAI'], ['#1f4aa8', '#ffffff', 'CHINESE GP']), tag = x4(['#0b0b0d', '#ffffff', 'SHANGHAI']),
+        f1s = x4(['#15151e', '#d8b26a', 'SHANGHAI'], ['#15151e', '#ffffff', 'PADDOCK MANAGER']), lv = x4(['#26398f', '#ffffff', 'SHANGHAI']),
+        arm = x4(['#1f9e55', '#ffffff', 'SHANGHAI'], ['#1d6fd0', '#ffffff', 'CHINESE GP']), pir = x4(['#f6c500', '#d2141e', 'PADDOCK MANAGER']),
+        scb = x4(['#0a4fa3', '#ffffff', 'SHANGHAI'], ['#0a4fa3', '#7fd36b', 'CHINESE GP']), lqm = x4(['#f4f4f6', '#1d3c8f', 'SHANGHAI'], ['#f4f4f6', '#d6262e', 'CHINESE GP']),
+        len = x4(['#e2231a', '#ffffff', 'SHANGHAI']), sn = x4(['#f07a12', '#ffffff', 'SHANGHAI'], ['#e2231a', '#ffffff', 'CHINESE GP']),
+        msc = x4(['#1b2350', '#ffffff', 'SHANGHAI']), amx = x4(['#006fcf', '#ffffff', 'SHANGHAI']), f1r = x4(['#15151e', '#e10600', 'PADDOCK MANAGER']),
+        dhl = x4(['#ffcc00', '#d40511', 'SHANGHAI']), qat = x4(['#5c0f2e', '#f2e6ea', 'CHINESE GP']);
+      return [{ a: 0.965, b: 0.035, L: hnk, R: hnk, gap: 7 }, { a: 0.035, b: 0.09, L: hnk, R: hnk, gap: 8 }, { a: 0.09, b: 0.15, L: tag, R: hnk, gap: 9 },
+        { a: 0.15, b: 0.18, L: f1s, R: f1s, gap: 9 }, { a: 0.18, b: 0.285, L: lv, R: lv, gap: 7 }, { a: 0.285, b: 0.31, L: arm, R: pir, gap: 9 },
+        { a: 0.31, b: 0.355, L: pir, R: arm, gap: 8 }, { a: 0.355, b: 0.415, L: arm, R: arm, gap: 9 }, { a: 0.415, b: 0.475, L: scb, R: scb, gap: 10 },
+        { a: 0.475, b: 0.50, L: scb, R: lqm, gap: 9 }, { a: 0.50, b: 0.555, L: len, R: sn, gap: 7 }, { a: 0.555, b: 0.60, L: msc, R: sn, gap: 8 },
+        { a: 0.60, b: 0.665, L: msc, R: len, gap: 10 }, { a: 0.665, b: 0.84, L: amx, R: f1r, gap: 6 }, { a: 0.84, b: 0.875, L: amx, R: amx, gap: 7 },
+        { a: 0.875, b: 0.905, L: dhl, R: dhl, gap: 10 }, { a: 0.905, b: 0.93, L: f1r, R: qat, gap: 8 }, { a: 0.93, b: 0.965, L: qat, R: qat, gap: 8 }]; })(),
+    // escapes pintados: azul por fora do T6 e na saída do T16, faixas verdes (com o filete azul junto da zebra) nas saídas
+    paint: [{ a: 0.285, b: 0.305, side: -1, w: 22, col: '#23347e', col2: '#2e9b4a', kerb: true }, { a: 0.31, b: 0.35, side: -1, w: 3, col: '#2e9b4a', col2: '#2f6fd1', kerb: true },
+      { a: 0.47, b: 0.495, side: 1, w: 6, col: '#2e9b4a', col2: '#2f6fd1', kerb: true }, { a: 0.665, b: 0.70, side: -1, w: 6, col: '#2e9b4a', col2: '#2f6fd1', kerb: true },
+      { a: 0.875, b: 0.895, side: -1, w: 4, col: '#2e9b4a', col2: '#2f6fd1', kerb: true }, { a: 0.90, b: 0.925, side: -1, w: 4, col: '#2e9b4a', col2: '#2f6fd1', kerb: true },
+      { a: 0.955, b: 0.975, side: 1, w: 18, col: '#23347e', col2: '#d6262e', kerb: true }],
+    banners: [{ at: 0.03, bg: '#1c7a3c', txt: 'CHINESE GRAND PRIX' }, { at: 0.205, bg: '#26398f', txt: 'SHANGHAI' }, { at: 0.245, bg: '#26398f', txt: 'SHANGHAI' },
+      { at: 0.335, bg: '#f6c500', fg: '#d2141e', txt: 'PADDOCK MANAGER' }, { at: 0.855, bg: '#006fcf', txt: 'SHANGHAI' },
+      { at: 0.935, bg: '#5c0f2e', txt: 'CHINESE GRAND PRIX' }, { at: 0.955, bg: '#ffcc00', fg: '#d40511', txt: 'SHANGHAI' }],
+    distBoards: [0.085, 0.282, 0.572, 0.872, 0.945],
+    standsAt: [[0.962, -1, 220, 12], [0.03, -1, 240, 12], [0.075, -1, 200, 10], [0.12, -1, 160, 10], [0.15, 1, 150, 10], [0.28, -1, 80, 6],
+      [0.60, -1, 150, 8], [0.64, -1, 150, 8], [0.865, 1, 150, 10], [0.865, -1, 150, 10], [0.89, -1, 120, 8], [0.94, 1, 180, 10]],
+    standRoof: '#eef0f2', treeScale: 1.4, fogFar: 8000, time: 'day', ground: '#9a9663', grass: ['#9d9a62', '#a7a36b'], trees: 'decid', treeDensity: 0.35,
+    crowd: ['#d71920', '#ffd400', '#ffffff', '#1e4fa8'],
+    marks: [{ type: 'wings', at: 0.995, side: -1, off: 60 }],
+    city: { dir: 'L', dist: 2000, count: 170, h: [70, 160], colors: ['#d2d5da', '#bfc4cb', '#e0ddd6'], always: true } },
   jpn: { time: 'day', ground: '#4b7f36', grass: ['#4b8236', '#56903f'], runoff: 'gravel', trees: 'pine', treeDensity: 1, crowd: ['#ffffff', '#d71920', '#1e4fa8'],
     marks: [{ type: 'ferris', at: 0.077, side: 1, off: 260 }], hills: true },
   bhr: { time: 'night', ground: '#c9a874', grass: null, runoff: 'asphalt', stripes: ['#c8102e', '#f2f2f2'], trees: 'palm', treeDensity: 0.25, crowd: ['#c8102e', '#ffffff'],

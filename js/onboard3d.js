@@ -745,6 +745,13 @@ O3.build = function (tid) {
     const beam = new T.Mesh(new T.BoxGeometry(gw * 2, 1.9, 0.5), [gm, gm, gm, gm, lam({ map: bt }), lam({ map: bt })]); beam.position.set(0, 8.4, 0); grp.add(beam);
     grp.position.set(p.x, 0, p.z); grp.rotation.y = Math.atan2(p.tx, p.tz); grp.children.forEach((m) => (m.castShadow = true)); scene.add(grp);
   }
+  if (th.distBoards) { // placas de distância (200/150/100/50 m) dos dois lados antes das freadas: fração da tomada de curva
+    const bm = {}; const mk = (n) => bm[n] || (bm[n] = lam({ map: O3.canvasTex(128, 64, (g, w, h) => { g.fillStyle = '#f4f4f2'; g.fillRect(0, 0, w, h); g.fillStyle = '#111111';
+      g.font = 'bold 46px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), w / 2, h / 2 + 3); }) }));
+    const bg = new T.BoxGeometry(1.3, 0.65, 0.06), pm = lam({ color: 0x2a2d33 }), pg = new T.BoxGeometry(0.07, 0.8, 0.07);
+    for (const f0 of th.distBoards) for (const n of [200, 150, 100, 50]) for (const sd of [1, -1]) {
+      const d = f0 - n / L; const j = Math.floor((((d % 1) + 1) % 1) * N) % N; const p = at(d, sd * ((sd > 0 ? wR(j) : wL(j)) + 3.5)); const ry = Math.atan2(p.tx, p.tz) + Math.PI;
+      const b = new T.Mesh(bg, mk(n)); b.position.set(p.x, 1.15, p.z); b.rotation.y = ry; const post = new T.Mesh(pg, pm); post.position.set(p.x, 0.4, p.z); scene.add(b, post); } }
   if (th.crossLines) for (const f of th.crossLines) { // linha pintada atravessando a pista (ex.: linha do safety car na entrada dos boxes)
     const j = Math.floor(((f % 1) + 1) % 1 * N) % N; const p = at(f, (wR(j) - wL(j)) / 2); const m = new T.Mesh(new T.PlaneGeometry(wL(j) + wR(j), 0.35), lam({ color: new T.Color(0xf2c200).convertSRGBToLinear(), polygonOffset: true, polygonOffsetFactor: -2 }));
     m.rotation.set(-Math.PI / 2, Math.atan2(p.tx, p.tz), 0, 'YXZ'); // deitada, largura atravessando a pista
@@ -892,16 +899,18 @@ O3.build = function (tid) {
   }
   // arquibancadas: reta principal e curvas lentas mais conhecidas
   const crowdMat = lam({ map: tex.crowd }); const standMat = lam({ color: 0x8b929c }); const standRoof = th.standRoof ? lam({ color: th.standRoof }) : standMat;
-  const stand = (d, sd, lenM) => {
-    const p = at(d, sd * (Math.max(allow[sd > 0 ? 1 : -1][at(d).j], wd) + 14)); if (clearance(p.x, p.z) < W2 + 14) return;
+  const stand = (d, sd, lenM, rows) => { // rows (standsAt): grande arquibancada fixa, subindo para longe da pista a partir de logo atrás do muro
+    const big = rows > 0, nr = rows || 4, dz = big ? 3.4 : -3.4;
+    const p = at(d, sd * (Math.max(allow[sd > 0 ? 1 : -1][at(d).j], wd) + (big ? 8 : 14))); if (clearance(p.x, p.z) < W2 + (big ? 7 : 14)) return;
     const g = new T.Group();
-    for (let r = 0; r < 4; r++) { const step = new T.Mesh(new T.BoxGeometry(lenM, 1.6, 4), r === 3 ? standMat : crowdMat); step.position.set(0, 0.8 + r * 1.6, -r * 3.4); g.add(step); }
-    const roof = new T.Mesh(new T.BoxGeometry(lenM, 0.4, 16), standRoof); roof.position.set(0, 9, -5); g.add(roof);
+    for (let r = 0; r < nr; r++) { const step = new T.Mesh(new T.BoxGeometry(lenM, 1.6, 4), r === nr - 1 ? standMat : crowdMat); step.position.set(0, 0.8 + r * 1.6, r * dz); g.add(step); }
+    if (big) { const back = new T.Mesh(new T.BoxGeometry(lenM, nr * 1.6 + 3, 0.6), standMat); back.position.set(0, (nr * 1.6 + 3) / 2, nr * dz); g.add(back); }
+    const roof = new T.Mesh(new T.BoxGeometry(lenM, 0.4, big ? nr * 3.4 + 2 : 16), standRoof); roof.position.set(0, big ? nr * 1.6 + 3 : 9, big ? nr * 1.7 - 1 : -5); g.add(roof);
     g.position.set(p.x, 0, p.z); g.rotation.y = Math.atan2(p.tx, p.tz) + (sd > 0 ? -Math.PI / 2 : Math.PI / 2); g.children.forEach((m) => { m.castShadow = true; m.receiveShadow = true; }); scene.add(g);
   };
   const realStands = !!(TR && TR.gst.length >= 3);
   // stands: arquibancadas temporárias (montadas só para a corrida, fora do mapa) mesmo havendo outras reais
-  if (th.standsAt) for (const [d, sd, len] of th.standsAt) stand(d, sd, len); // [fração, lado, comprimento m]
+  if (th.standsAt) for (const [d, sd, len, rows] of th.standsAt) stand(d, sd, len, rows); // [fração, lado, comprimento m, degraus]
   if (!realStands || th.stands) for (let q = -0.012; q < 0.03; q += 0.006) stand(q, -side, L * 0.0058);
   if (!realStands || th.stands) { const mins = []; for (let i = 0; i < prof.N; i++) { const v = prof.v[i]; if (v <= prof.v[(i + 6) % prof.N] && v <= prof.v[(i - 6 + prof.N) % prof.N] && v < 35) mins.push(i / prof.N); }
     mins.slice(0, 6).forEach((d) => { const j = Math.floor(d * N); stand(d, outerSide(j), 60); }); }
@@ -1152,7 +1161,7 @@ O3.scenery = function (T, scene, th, tex, c) {
     const p = m.side ? rawAt(m.at, m.side * (m.off || 0)) : at(m.at, 0); return { x: p.x, z: p.z, ry: Math.atan2(p.tx, p.tz), p };
   };
   // ---- cidade (sem os prédios reais do mapa) ----
-  if (th.city && !c.realCity) {
+  if (th.city && (!c.realCity || th.city.always)) { // always: horizonte que o mapa não tem (alturas faltando no Overture)
     // cada prédio vira uma caixa com UV proporcional ao tamanho (janelas de ~3 m), tudo numa geometria só
     const ci = th.city; const n = ci.count; const pos = [], nor = [], uvs = [], cols = [], idx = []; const col = new T.Color(); let tries = 0, k = 0;
     const base = new T.BoxGeometry(1, 1, 1); base.translate(0, 0.5, 0);
