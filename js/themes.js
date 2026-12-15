@@ -16,7 +16,7 @@
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
 // zones: [{ a, b, L, R: placas de cada lado, gap (ou gapL/gapR): m até o muro, h: altura das placas }]; clouds: nº de nuvens; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
 // sky: { top, mid, hor } cores do céu; noStars: noite sem estrelas; adBack: verso liso nas placas; elevScale: multiplica o desnível da pista; xBridge: { bg, fg, txt } ponte no cruzamento em desnível; bldStands: [[índice do prédio do mapa, altura, cobertura]];
-// kerbEdge: faixa clara junto à zebra; noSausage: sem salsichas; openInside: sem muro por dentro das curvas; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
+// kerbEdge: faixa clara junto à zebra; kerbs: [{ a, b, side, line, band }] zebras uma a uma; bollards: [[fração, lado]] balizas do ápice; noSausage: sem salsichas; openInside: sem muro por dentro das curvas; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
 // distBoards: frações das tomadas de curva com placas 200/150/100/50; city.always: horizonte sintético mesmo com prédios do mapa;
 // standsAt: [fração, lado, comprimento, degraus]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
 // marks: marcos { type, at: fração da volta, side: +1 direita / -1 esquerda (sentido da corrida), off: metros }
@@ -115,8 +115,8 @@ DATA.THEMES = {
     marks: [{ type: 'ferris', at: 0.077, side: 1, off: 260 }], hills: true },
   // Sakhir conforme o onboard da pole de 2025: placas de cada trecho, escapes bege com as áreas pintadas, pórticos e a grama da reta
   // (as cores e a ordem são as reais; os textos das placas são neutros, sem marcas)
-  bhr: { kerb: ['#d6262e', '#ffffff'], openInside: true, adBack: true, noStars: true, clouds: 0, noTecpro: true, noSausage: true, runoff: 'asphalt', runoffColor: '#bfa882',
-    sky: { top: 0x020306, mid: 0x07090f, hor: 0x1e1d22 }, time: 'night', ground: '#c4a77a', grass: null, trees: 'palm', treeDensity: 0.08,
+  bhr: { kerb: ['#d6262e', '#ffffff'], openInside: true, adBack: true, noStars: true, clouds: 0, noTecpro: true, noSausage: true, runoff: 'asphalt', runoffColor: '#bdb5a3',
+    sky: { top: 0x020306, mid: 0x07090f, hor: 0x1e1d22 }, time: 'night', ground: '#b8ab90', grass: null, trees: 'none',
     crowd: ['#e6e6e6', '#c8102e', '#2c3a5a', '#d8d2c4'], standRoof: '#f2f2f0',
     wallAds: [['#2b2e35', '#d9dbe0', 'SAKHIR']],
     zones: (() => { const x4 = (...a) => [0, 1, 2, 3].map((i) => a[i % a.length]);
@@ -130,14 +130,26 @@ DATA.THEMES = {
         { a: 0.285, b: 0.325, L: arm, R: arm }, { a: 0.325, b: 0.40, L: san, R: san }, { a: 0.40, b: 0.43, L: lv, R: lv }, { a: 0.43, b: 0.485, L: msc, R: msc },
         { a: 0.485, b: 0.60, L: lv, R: lv }, { a: 0.60, b: 0.665, L: blu, R: blu }, { a: 0.665, b: 0.75, L: amx, R: amx }, { a: 0.75, b: 0.80, L: cry, R: cry },
         { a: 0.80, b: 0.89, L: blk, R: blk }, { a: 0.89, b: 0.925, L: cry, R: cry }]; })(),
-    // escapes pintados: grama na reta e no T2-T3; azul e amarelo no T5, azul-piscina no T6-T7, roxo no T10, azul no T11,
-    // amarelo no T12, amarelo com o filete azul na saída do T13, rosa na reta oposta e no T15
-    paint: [{ a: 0.94, b: 0.125, side: -1, w: 99, col: '#4f8c37' }, { a: 0.135, b: 0.17, side: -1, w: 99, col: '#4f8c37' }, { a: 0.155, b: 0.18, side: 1, w: 99, col: '#4f8c37' },
-      { a: 0.322, b: 0.352, side: -1, w: 12, col: '#3d8fd6', kerb: true }, { a: 0.322, b: 0.35, side: 1, w: 14, col: '#e8b23a', kerb: true },
-      { a: 0.355, b: 0.395, side: -1, w: 12, col: '#2aa39a', col2: '#2f6fd1', kerb: true }, { a: 0.478, b: 0.52, side: 1, w: 16, col: '#7b5bb6', col2: '#2f6fd1', kerb: true },
-      { a: 0.605, b: 0.655, side: 1, w: 4, col: '#2f6fd1', kerb: true }, { a: 0.63, b: 0.665, side: -1, w: 4, col: '#2f6fd1', kerb: true },
-      { a: 0.69, b: 0.73, side: 1, w: 10, col: '#e8b23a', kerb: true }, { a: 0.76, b: 0.80, side: -1, w: 10, col: '#e8b23a', col2: '#2f6fd1', kerb: true },
-      { a: 0.82, b: 0.895, side: -1, w: 6, col: '#d77a86' }, { a: 0.91, b: 0.93, side: -1, w: 8, col: '#d77a86', kerb: true }],
+    // zebras uma a uma conforme o onboard: entrada por fora, ápice por dentro e saídas longas; filete azul junto à pista ou faixa cáqui por fora
+    kerbs: [{ a: 0.108, b: 0.128, side: -1 }, { a: 0.123, b: 0.139, side: 1 }, { a: 0.133, b: 0.143, side: -1 }, { a: 0.143, b: 0.156, side: -1 },
+      { a: 0.148, b: 0.16, side: 1 }, { a: 0.158, b: 0.182, side: 1, band: '#2f5fd0' }, { a: 0.176, b: 0.2, side: -1 },
+      { a: 0.258, b: 0.272, side: -1 }, { a: 0.27, b: 0.287, side: 1 }, { a: 0.284, b: 0.3, side: -1, band: '#c4a862' },
+      { a: 0.3, b: 0.318, side: -1, line: '#2f5fd0', band: '#c4a862' }, { a: 0.312, b: 0.334, side: 1 }, { a: 0.334, b: 0.352, side: 1 },
+      { a: 0.342, b: 0.358, side: -1 }, { a: 0.358, b: 0.375, side: -1 }, { a: 0.37, b: 0.392, side: 1 }, { a: 0.385, b: 0.405, side: -1 },
+      { a: 0.405, b: 0.419, side: 1 }, { a: 0.418, b: 0.442, side: -1 }, { a: 0.47, b: 0.492, side: 1 }, { a: 0.492, b: 0.506, side: -1 },
+      { a: 0.488, b: 0.505, side: 1 }, { a: 0.505, b: 0.532, side: 1, line: '#2f5fd0' }, { a: 0.62, b: 0.64, side: 1 }, { a: 0.627, b: 0.646, side: -1 },
+      { a: 0.64, b: 0.666, side: 1 }, { a: 0.668, b: 0.69, side: -1 }, { a: 0.688, b: 0.712, side: 1 }, { a: 0.714, b: 0.736, side: -1, line: '#2f5fd0' },
+      { a: 0.738, b: 0.755, side: -1 }, { a: 0.75, b: 0.766, side: 1 }, { a: 0.762, b: 0.795, side: -1, line: '#2f5fd0' },
+      { a: 0.888, b: 0.902, side: -1 }, { a: 0.9, b: 0.915, side: 1 }, { a: 0.91, b: 0.945, side: -1, line: '#2f5fd0' }],
+    bollards: [[0.131, 1], [0.15, -1], [0.413, 1], [0.499, -1], [0.632, -1], [0.757, 1], [0.906, 1]],
+    // escapes pintados: grama na reta, no T2 e no T3, asfalto cinza por fora do T1; amarelo-alaranjado no T6 e azul por fora dele, azul-piscina no T7-T8,
+    // roxo no T10, azul no ápice do T11, amarelo no T12, amarelo na entrada e na saída do T13, rosa na reta oposta e no T14-T15
+    paint: [{ a: 0.94, b: 0.126, side: -1, w: 99, col: '#4f8c37' }, { a: 0.126, b: 0.142, side: -1, w: 99, col: '#55575c' }, { a: 0.142, b: 0.17, side: -1, w: 99, col: '#4f8c37' }, { a: 0.158, b: 0.182, side: 1, w: 99, col: '#4f8c37' },
+      { a: 0.342, b: 0.36, side: -1, w: 12, col: '#3d8fd6', kerb: true }, { a: 0.333, b: 0.356, side: 1, w: 14, col: '#f0b03a', kerb: true },
+      { a: 0.358, b: 0.405, side: -1, w: 12, col: '#2aa39a', col2: '#2f6fd1', kerb: true }, { a: 0.488, b: 0.51, side: 1, w: 16, col: '#7b5bb6', kerb: true },
+      { a: 0.627, b: 0.65, side: -1, w: 8, col: '#2f6fd1', kerb: true }, { a: 0.688, b: 0.73, side: 1, w: 10, col: '#e8b23a', kerb: true },
+      { a: 0.738, b: 0.755, side: -1, w: 6, col: '#e2c25a', kerb: true }, { a: 0.762, b: 0.80, side: -1, w: 10, col: '#e8b23a', kerb: true },
+      { a: 0.82, b: 0.895, side: -1, w: 6, col: '#d77a86' }, { a: 0.91, b: 0.945, side: -1, w: 8, col: '#d77a86', kerb: true }],
     banners: [{ span: 14, at: 0.09, bg: '#2b2e35', fg: '#ffffff', txt: 'BAHRAIN GRAND PRIX' }, { span: 14, at: 0.21, bg: '#ffcc00', fg: '#d40511', txt: 'SAKHIR' },
       { span: 14, at: 0.305, bg: '#1fa35a', txt: 'BAHRAIN GP' }, { span: 14, at: 0.44, bg: '#1b2350', txt: 'SAKHIR' }, { span: 14, at: 0.682, bg: '#006fcf', txt: 'BAHRAIN GRAND PRIX' },
       { span: 14, at: 0.80, bg: '#0b1f4a', txt: 'SAKHIR' }, { span: 14, at: 0.888, bg: '#0b1f4a', txt: 'SAKHIR' }],

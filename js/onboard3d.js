@@ -580,8 +580,15 @@ O3.build = function (tid) {
   const vmin = new Float32Array(N); { const wv = Math.max(2, Math.round(70 / ds3)); for (let i = 0; i < N; i++) { let m = 1e9; for (let d = -wv; d <= wv; d += 2) m = Math.min(m, vAt((i + d + N) % N)); vmin[i] = m; } }
   const apex = (i) => isCorner(i) && vAt(i) <= vmin[i] + 5;
   const exitZ = (i) => isCorner(i) && vAt((i + 4) % N) > vAt(i) && vAt(i) < vmin[i] + 22;
-  const kerbOn = (sd) => (i) => (apex(i) && outerSide(i) === -sd) || (exitZ(i) && outerSide(i) === sd);
+  const inK = (k, f) => (k.a <= k.b ? f >= k.a && f < k.b : f >= k.a || f < k.b);
+  const kerbOn = th.kerbs ? (sd) => (i) => th.kerbs.some((k) => k.side === sd && inK(k, i / N)) // kerbs: zebras uma a uma, como no circuito real
+    : (sd) => (i) => (apex(i) && outerSide(i) === -sd) || (exitZ(i) && outerSide(i) === sd);
   const kerbW = 1.5;
+  if (th.kerbs) for (const k of th.kerbs) for (const [c, u0, u1, y] of [[k.line, 0, 0.35, 0.115], [k.band, kerbW, kerbW + 0.7, 0.03]]) if (c) { // line: filete junto à pista; band: faixa por fora
+    const m = lam({ color: new T.Color(c).convertSRGBToLinear(), side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 });
+    runs((i) => inK(k, i / N), (a, b) => (k.side > 0 ? ribbon((j) => wR(j) + u0, (j) => wR(j) + u1, y, y, m, 4, a, b) : ribbon((j) => -wL(j) - u1, (j) => -wL(j) - u0, y, y, m, 4, a, b))); }
+  if (th.bollards) { const bt = O3.canvasTex(16, 64, (g, w, h) => { for (let y = 0; y < 4; y++) { g.fillStyle = y % 2 ? '#f4f4f4' : '#e8401c'; g.fillRect(0, y * h / 4, w, h / 4); } }); // balizas listradas no ápice
+    const bm = lam({ map: bt }); for (const [f, sd] of th.bollards) { const q = at(f, sd * ((sd > 0 ? wR : wL)(Math.floor(f * N) % N) + kerbW + 0.4)); const c = new T.Mesh(new T.CylinderGeometry(0.09, 0.09, 1.1, 8), bm); c.position.set(q.x, 0.55, q.z); scene.add(c); } }
   if (th.kerbEdge) { const ke = lam({ color: new T.Color(th.kerbEdge).convertSRGBToLinear(), side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 }); // faixa clara entre a linha branca e a zebra
     runs(kerbOn(1), (a, b) => ribbon((j) => wR(j) - 0.12, (j) => wR(j) + 0.22, 0.034, 0.045, ke, 4, a, b));
     runs(kerbOn(-1), (a, b) => ribbon((j) => -wL(j) - 0.22, (j) => -wL(j) + 0.12, 0.045, 0.034, ke, 4, a, b)); }
