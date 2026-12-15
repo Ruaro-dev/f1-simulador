@@ -640,8 +640,8 @@ O3.build = function (tid) {
   if (th.openInside) { const ew = Math.ceil(25 / ds3); for (let i = 0; i < N; i++) if (isCorner(i)) { const sd = -outerSide(i); for (let d = -ew; d <= ew; d++) open[sd][(i + d + N) % N] = 1; } }
   if (th.openInside) for (const sd of [1, -1]) { const o = open[sd]; const s0 = o.indexOf(1); if (s0 < 0) continue; // sem pedaços de muro soltos (< 60 m) entre duas aberturas
     for (let k = 0, run = 0; k <= N; k++) { const i = (s0 + k) % N; if (k < N && !o[i]) { run++; continue; } if (run && run * ds3 < 60) for (let r = 1; r <= run; r++) o[(i - r + N) % N] = 1; run = 0; } }
-  const ubr = new Uint8Array(N); if (th.xBridge && xing) { const r = Math.ceil(18 / ds3); for (let d = -r; d <= r; d++) ubr[(xing.lo + d + N) % N] = 1; } // sem tela atravessando a ponte, na pista de baixo
-  const wOn = (sd) => (i) => !inTun(i) && !open[sd][i] && !ubr[i];
+  const ubr = new Uint8Array(N); if (th.xBridge && xing) { const r = Math.ceil(24 / ds3), r2 = Math.ceil(28 / ds3); for (let d = -r2; d <= r2; d++) { if (Math.abs(d) <= r) ubr[(xing.lo + d + N) % N] = 1; ubr[(xing.up + d + N) % N] = 2; } } // sem tela atravessando a ponte (pista de baixo) nem postes de tela descendo até o chão de baixo (pista de cima)
+  const wOn = (sd) => (i) => !inTun(i) && !open[sd][i] && ubr[i] !== 1; const pOn = (sd) => (i) => wOn(sd)(i) && !ubr[i]; // pOn: postes e braços (sobem pelo chão, que na ponte é o de baixo)
   // escape: asfalto (com faixas pintadas, se houver) ou brita do lado de fora das curvas
   const asphRun = lam({ map: th.stripes ? tex.stripes : tex.runoff, side: T.DoubleSide });
   const gravelMat = lam({ map: tex.gravel, side: T.DoubleSide });
@@ -714,7 +714,7 @@ O3.build = function (tid) {
   }
   { // postes do alambrado a cada ~6 m
     const pts = []; const addPosts = (latf, a, b) => { for (let d = a; d < b; d += 6 / L) { const p = at(d, latf(Math.floor(((d % 1) + 1) % 1 * N) % N)); pts.push(p); } };
-    if (fenceAll) { runs(wOn(1), (a, b) => addPosts((j) => wallP(j) + 0.3, a, b)); runs(wOn(-1), (a, b) => addPosts((j) => wallN(j) - 0.3, a, b)); }
+    if (fenceAll) { runs(pOn(1), (a, b) => addPosts((j) => wallP(j) + 0.3, a, b)); runs(pOn(-1), (a, b) => addPosts((j) => wallN(j) - 0.3, a, b)); }
     else {
       if (realFence[1]) runs((i) => fLat[1][i] > 0, (a, b) => addPosts((j) => Math.max(wallP(j) + 0.3, fLat[1][j]), a, b)); else runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => addPosts((j) => wallP(j) + 0.3, a, b));
       if (realFence[-1]) runs((i) => fLat[-1][i] > 0, (a, b) => addPosts((j) => Math.min(wallN(j) - 0.3, -fLat[-1][j]), a, b)); else runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => addPosts((j) => wallN(j) - 0.3, a, b));
@@ -727,7 +727,7 @@ O3.build = function (tid) {
   // matriz de um objeto apoiado na pista: frente ao longo do traçado (z local), x local para a direita/esquerda
   const placeM = (p, y, roll = 0) => { eC.set(0, Math.atan2(p.tx, p.tz), 0); qC.setFromEuler(eC); if (roll) { qT.setFromAxisAngle(zAx, roll); qC.multiply(qT); } return mtxC.compose(vC.set(p.x, y, p.z), qC, one); };
   if (th.fenceAll) { // braços inclinados no alto dos postes da tela
-    const arms = []; for (const sd of [1, -1]) runs(wOn(sd), (a, b) => { for (let d = a; d < b; d += 6 / L) { const j = Math.floor(((d % 1) + 1) % 1 * N) % N; arms.push([at(d, sd > 0 ? wallP(j) - 0.2 : wallN(j) + 0.2), sd]); } });
+    const arms = []; for (const sd of [1, -1]) runs(pOn(sd), (a, b) => { for (let d = a; d < b; d += 6 / L) { const j = Math.floor(((d % 1) + 1) % 1 * N) % N; arms.push([at(d, sd > 0 ? wallP(j) - 0.2 : wallN(j) + 0.2), sd]); } });
     const im = new T.InstancedMesh(new T.BoxGeometry(0.07, 1.3, 0.07), lam({ color: 0x8f959c }), Math.max(1, arms.length));
     arms.forEach(([p, sd], i) => im.setMatrixAt(i, placeM(p, 4.6, -sd * 0.9))); scene.add(im);
   }
@@ -911,12 +911,12 @@ O3.build = function (tid) {
   if (th.xBridge && xing) { // ponte de concreto do cruzamento em desnível (Suzuka), com a faixa do patrocinador nas duas faces
     const { up, lo } = xing; const bx = th.xBridge; const pu = at(up / N), pl = at(lo / N);
     const wU = allow[1][up] + allow[-1][up] + 1.2, sinA = Math.max(0.3, Math.abs(pu.tx * pl.tz - pu.tz * pl.tx));
-    const span = (allow[1][lo] + allow[-1][lo] + 6) / sinA, dh = 2.2, yTop = trY[up] - 0.03;
+    const span = (allow[1][lo] + allow[-1][lo] + 6) / sinA + 16, dh = 2.2, yTop = trY[up] - 0.03;
     const ft = O3.canvasTex(1024, 128, (g, w, h) => { g.fillStyle = bx.bg; g.fillRect(0, 0, w, h); g.fillStyle = bx.fg || '#ffffff'; g.font = 'bold 70px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       for (const x of [0.25, 0.75]) g.fillText(bx.txt, w * x, h / 2 + 4, w * 0.45); g.fillStyle = 'rgba(255,255,255,.8)'; g.fillRect(0, 0, w, 4); });
     ft.wrapS = T.RepeatWrapping; ft.repeat.set(Math.max(1, Math.round(span / 24)), 1);
     const cm = lam({ map: tex.concrete }), fm = lam({ map: ft });
-    const deck = new T.Mesh(new T.BoxGeometry(wU, dh, span), [fm, fm, cm, cm, cm, cm]); // x = transversal à pista de cima: as faces ±x ficam de frente para quem passa por baixo
+    const um = lam({ map: tex.concrete, emissive: 0x3a3e44 }); const deck = new T.Mesh(new T.BoxGeometry(wU, dh, span), [fm, fm, cm, um, cm, cm]); // x = transversal à pista de cima: as faces ±x ficam de frente para quem passa por baixo
     deck.position.set(pu.x, yTop - dh / 2, pu.z); deck.rotation.y = Math.atan2(pu.tx, pu.tz); deck.userData.noElev = true; deck.castShadow = true; scene.add(deck);
     for (const sd of [1, -1]) { const q = at(lo / N, sd * (allow[sd][lo] + 1.5)); const y0 = trY[lo] - 1, hh = yTop - dh - y0; // encontros dos dois lados da pista de baixo
       const ab = new T.Mesh(new T.BoxGeometry(1.2, hh, wU / sinA + 6), cm); ab.position.set(q.x, y0 + hh / 2, q.z); ab.rotation.y = Math.atan2(pl.tx, pl.tz); ab.userData.noElev = true; ab.castShadow = true; scene.add(ab); }
