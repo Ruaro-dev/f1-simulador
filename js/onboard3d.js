@@ -230,6 +230,70 @@ O3.elevate = function (T, objs, H) {
     });
   }
 };
+// materiais iguais criados separados (uma placa, um poste...) contam como um só na hora de juntar malhas
+O3.matKey = (m) => (m.isShaderMaterial ? m.uuid
+  : [m.type, m.color && m.color.getHex(), m.emissive && m.emissive.getHex(), m.emissiveIntensity, m.map && m.map.uuid, m.bumpMap && m.bumpMap.uuid, m.roughnessMap && m.roughnessMap.uuid, m.normalMap && m.normalMap.uuid, m.alphaMap && m.alphaMap.uuid,
+    m.side, m.transparent, m.opacity, m.alphaTest, m.vertexColors, m.depthWrite, m.depthTest, m.fog, m.flatShading, m.polygonOffset, m.polygonOffsetFactor, m.polygonOffsetUnits, m.roughness, m.metalness, m.envMapIntensity, m.shininess, m.blending, m.toneMapped].join('|'));
+// junta as malhas paradas do cenário (placas, postes, arquibancadas, prédios...) em poucas malhas por
+// material e por quadrante de 600 m: centenas de chamadas de desenho viram dezenas, sem mudar nada na imagem
+O3.bake = function (T, scene, objs, keep) {
+  const groups = new Map(), drop = [];
+  for (const root of objs) {
+    root.updateMatrixWorld(true);
+    root.traverse((o) => {
+      if (!o.isMesh || o.isInstancedMesh || o.isSkinnedMesh || keep.has(o) || Array.isArray(o.material) || !o.visible) return;
+      const g = o.geometry, pa = g.attributes.position; if (!pa || pa.count > 6000 || g.morphAttributes.position) return;
+      if (o.material.transparent) { if (!g.boundingBox) g.computeBoundingBox(); const bb = g.boundingBox.clone().applyMatrix4(o.matrixWorld); if (bb.max.y - bb.min.y > 0.5) return; } // transparente só se for plano (lagos, manchas no chão): não há o que ordenar
+      const sig = Object.keys(g.attributes).sort().map((n) => n + g.attributes[n].itemSize).join(',');
+      if (!g.boundingSphere) g.computeBoundingSphere(); (O3._bv || (O3._bv = new T.Vector3())).copy(g.boundingSphere.center).applyMatrix4(o.matrixWorld); // centro real (há malhas montadas já em coordenadas do mundo)
+      const key = [O3.matKey(o.material), o.castShadow, o.receiveShadow, o.renderOrder, sig, Math.floor(O3._bv.x / 600), Math.floor(O3._bv.z / 600)].join('|');
+      if (!groups.has(key)) groups.set(key, []); groups.get(key).push(o);
+    });
+  }
+  for (const list of groups.values()) {
+    if (list.length < 2) continue;
+    const gs = list.map((o) => { let g = o.geometry.index ? o.geometry.toNonIndexed() : o.geometry.clone(); g.applyMatrix4(o.matrixWorld);
+      if (o.matrixWorld.determinant() < 0) { const n = g.attributes.position.count; for (const a of Object.values(g.attributes)) { const s = a.itemSize, arr = a.array; for (let i = 0; i < n; i += 3) for (let c = 0; c < s; c++) { const t = arr[(i + 1) * s + c]; arr[(i + 1) * s + c] = arr[(i + 2) * s + c]; arr[(i + 2) * s + c] = t; } } }
+      return g; });
+    const out = new T.BufferGeometry(); let n = 0; gs.forEach((g) => (n += g.attributes.position.count));
+    for (const name of Object.keys(gs[0].attributes)) { const s = gs[0].attributes[name].itemSize, arr = new Float32Array(n * s); let o = 0; for (const g of gs) { arr.set(g.attributes[name].array, o); o += g.attributes[name].array.length; } out.setAttribute(name, new T.BufferAttribute(arr, s)); }
+    gs.forEach((g) => g.dispose()); out.computeBoundingSphere();
+    const a = list[0]; const m = new T.Mesh(out, a.material); m.castShadow = a.castShadow; m.receiveShadow = a.receiveShadow; m.renderOrder = a.renderOrder; m.userData.noElev = true; scene.add(m);
+    drop.push(...list);
+  }
+  for (const o of drop) { o.parent.remove(o); o.geometry.dispose(); }
+  // grupos que ficaram vazios saem da cena (menos nós para percorrer a cada quadro)
+  const empty = (o) => o.children.length === 0 && !o.isMesh && !o.isLight && !o.isPoints && !o.isSprite && !o.isLine && !o.isCamera;
+  for (const root of objs) if (root.parent && empty(root)) root.parent.remove(root); else root.traverse((o) => { o.children.filter(empty).forEach((c) => o.remove(c)); });
+};
+// divide cada grupo de instâncias (árvores, postes, arquibancadas...) em blocos de 500 m: o three.js só descarta
+// uma InstancedMesh inteira, então sem isso as 6000 árvores eram desenhadas sempre, inclusive na passada de sombra
+O3.chunkInstances = function (T, scene) {
+  const m = new T.Matrix4(), v = new T.Vector3(), out = [];
+  for (const o of scene.children.slice()) {
+    if (!o.isInstancedMesh || o.count < 64 || !o.matrix.equals(m.identity())) continue;
+    const g = o.geometry; if (!g.boundingSphere) g.computeBoundingSphere(); const r0 = g.boundingSphere.radius + g.boundingSphere.center.length();
+    const cells = new Map();
+    for (let i = 0; i < o.count; i++) { o.getMatrixAt(i, m); const k = Math.floor(m.elements[12] / 500) + ',' + Math.floor(m.elements[14] / 500); if (!cells.has(k)) cells.set(k, []); cells.get(k).push(i); }
+    if (cells.size < 2) continue;
+    for (const ids of cells.values()) {
+      const view = (src) => { const g2 = new T.BufferGeometry(); g2.setIndex(src.index); for (const n in src.attributes) g2.setAttribute(n, src.attributes[n]); g2.groups = src.groups; return g2; };
+      const g2 = view(g), lo = o.userData.lowGeo ? view(o.userData.lowGeo) : null;
+      const c = new T.InstancedMesh(g2, o.material, ids.length); const box = new T.Box3(); let sc = 1;
+      ids.forEach((id, k) => { o.getMatrixAt(id, m); c.setMatrixAt(k, m); box.expandByPoint(v.setFromMatrixPosition(m)); sc = Math.max(sc, m.getMaxScaleOnAxis()); if (o.instanceColor) { c.setColorAt(k, new T.Color().fromArray(o.instanceColor.array, id * 3)); } });
+      g2.boundingSphere = box.getBoundingSphere(new T.Sphere()); g2.boundingSphere.radius += r0 * sc; if (lo) lo.boundingSphere = g2.boundingSphere;
+      Object.assign(c, { castShadow: o.castShadow, receiveShadow: o.receiveShadow, renderOrder: o.renderOrder }); c.userData = {}; scene.add(c);
+      out.push({ m: c, hi: g2, lo, hide: !!o.userData.farHide, ctr: g2.boundingSphere.center, r: g2.boundingSphere.radius, maxD: !lo && r0 * sc < 6 ? 800 : 1e9 }); // peças miúdas (postes, placas) somem de longe
+    }
+    scene.remove(o);
+  }
+  return out;
+};
+// a cada quadro: bloco longe da câmera usa a versão simples (copa com menos faces, sem tronco); além da névoa, nem desenha
+O3.chunkLod = function (chunks, cam, fogFar) {
+  for (const k of chunks) { const d = Math.max(0, Math.hypot(k.ctr.x - cam.x, k.ctr.z - cam.z) - k.r);
+    const far = d > 250; k.m.visible = d < Math.min(fogFar, k.maxD) && !(far && k.hide); if (k.lo) k.m.geometry = far ? k.lo : k.hi; }
+};
 // qualidade gráfica: 'alta' (reflexos, brilho, sombras suaves) ou 'leve'
 O3.quality = (() => { try { return localStorage.getItem('f1sim-gfx') || 'alta'; } catch (e) { return 'alta'; } })();
 O3.setQuality = (q) => { O3.quality = q; try { localStorage.setItem('f1sim-gfx', q); } catch (e) { /* sem armazenamento */ } O3.trackId = null; };
@@ -270,6 +334,13 @@ O3.textures = function (th) {
     for (let i = 0; i < 5; i++) { g.fillStyle = `rgba(${Math.random() < 0.5 ? '0,0,0' : '90,92,98'},.07)`; g.fillRect(Math.random() * w, Math.random() * h, 40 + Math.random() * 120, 30 + Math.random() * 90); }
     g.strokeStyle = 'rgba(0,0,0,.28)'; g.lineWidth = 1; g.beginPath(); g.moveTo(0, h * 0.62); for (let x = 0; x <= w; x += 16) g.lineTo(x, h * 0.62 + (Math.random() - 0.5) * 3); g.stroke();
   });
+  tex.asphalt.repeat.set(1.45, 1); // a faixa tem ~13 m de largura e o ladrilho 9 m de comprimento: grão sem esticar
+  if (O3.quality === 'alta') { // relevo do agregado (bump) e brilho irregular (rugosidade): pedrinhas que pegam luz
+    const grain = (g, w, h, base, amp) => { O3.noise(g, w, h, base, amp, 60000); for (let i = 0; i < 3500; i++) { const r = 0.6 + Math.random() * 1.1; g.fillStyle = `rgba(255,255,255,${0.1 + Math.random() * 0.25})`; g.beginPath(); g.arc(Math.random() * w, Math.random() * h, r, 0, 6.3); g.fill(); } };
+    tex.asphaltBump = O3.canvasTex(512, 512, (g, w, h) => grain(g, w, h, '#707070', 0.5));
+    tex.asphaltRough = O3.canvasTex(512, 512, (g, w, h) => { grain(g, w, h, '#d4d4d4', 0.25); for (let i = 0; i < 6; i++) { g.fillStyle = `rgba(0,0,0,${0.04 + Math.random() * 0.05})`; g.fillRect(Math.random() * w, Math.random() * h, 60 + Math.random() * 160, 40 + Math.random() * 120); } });
+    for (const t of [tex.asphaltBump, tex.asphaltRough]) { t.encoding = T.LinearEncoding; t.repeat.copy(tex.asphalt.repeat); }
+  }
   // borracha da trajetória (faixa escura) e marcas de pneu nas freadas
   tex.rubber = O3.canvasTex(64, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h);
@@ -545,6 +616,7 @@ O3.build = function (tid) {
   const line = new Float32Array(N); const lineK = circ.src === 'telemetria' ? 0.3 : 1; // a telemetria já é a trajetória dos carros
   { const lo = new Float64Array(N), hi = new Float64Array(N); for (let j = 0; j < N; j++) { lo[j] = -(wL(j) - O3.CAR_EDGE); hi[j] = wR(j) - O3.CAR_EDGE; }
     const nl = O3.minCurv(P, tang, lo, hi, ds3); for (let j = 0; j < N; j++) line[j] = nl[j] * lineK; }
+  const kapL = O3.curvature(P.map((p, j) => [p[0] - tang[j][1] * line[j], p[1] + tang[j][0] * line[j]]), ds3, 6); // curva que o carro faz de fato (rolagem)
   const prof = O3.profile(tid);
   const vAt = (i) => prof.vGeo[Math.floor((i / N) * prof.N) % prof.N]; // cenário: perfil geométrico
   const at = (d, lat = 0) => {
@@ -591,7 +663,7 @@ O3.build = function (tid) {
   const outerSide = (i) => { let a = 0; for (let d = -10; d <= 10; d += 2) a += kap3[(i + d + N) % N]; return a > 0 ? -1 : 1; }; // lado de fora da curva
 
   // asfalto (largura real), linhas e zebras
-  const asphM = O3.quality === 'alta' ? new T.MeshStandardMaterial({ map: tex.asphalt, roughness: 0.82, metalness: 0, envMapIntensity: 0.35, side: T.DoubleSide }) : lam({ map: tex.asphalt, side: T.DoubleSide });
+  const asphM = O3.quality === 'alta' ? new T.MeshStandardMaterial({ map: tex.asphalt, bumpMap: tex.asphaltBump, bumpScale: 0.06, roughnessMap: tex.asphaltRough, roughness: 0.95, metalness: 0, envMapIntensity: 0.5, side: T.DoubleSide }) : lam({ map: tex.asphalt, side: T.DoubleSide });
   ribbon((j) => -wL(j), wR, 0.02, 0.02, asphM, 9);
   // borracha acumulada na trajetória ideal
   const rubM = new T.MeshBasicMaterial({ map: tex.rubber, transparent: true, depthWrite: false, opacity: night ? 0.55 : 0.75, side: T.DoubleSide, polygonOffset: true, polygonOffsetFactor: -1 });
@@ -1015,8 +1087,10 @@ O3.build = function (tid) {
   if (realStands) O3.realStands(T, scene, TR, tex, H, nearIdx, P, tang, (x, z) => clearance(x, z) < W2 + 2);
   if (TR && TR.sand.length) O3.sandMeshes(T, scene, TR, H, gravelMat, lam({ color: 0xd9c9a2, side: T.DoubleSide }));
   if (TR) O3.elevate(T, scene.children.filter((o) => !preTrack.has(o)), H);
+  O3.bake(T, scene, scene.children.filter((o) => !preTrack.has(o)), new Set(O3.startLights || []));
+  const chunks = O3.chunkInstances(T, scene);
   const yAt = (d) => { const f = (((d % 1) + 1) % 1) * N; const a = Math.floor(f) % N, b = (a + 1) % N; return trY[a] + (trY[b] - trY[a]) * (f - Math.floor(f)); };
-  O3.r = { renderer, fx, atm, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, tv, tex, H, yAt, inTun: (d) => inTunF(((d % 1) + 1) % 1) };
+  O3.r = { renderer, fx, atm, scene, camera, sun, P, tang, N, k, L, prof, at, pitIn, pitSpan: span, pitLat, wd, wallIn: street ? wd : W2 + 6, allow, wR, wL, line, kap: kap3, kapL, chunks, tv, tex, H, yAt, inTun: (d) => inTunF(((d % 1) + 1) % 1) };
   O3.trackId = tid; O3.cars = {}; O3.lat = {}; O3.tvIdx = null; O3.scCar = null;
   O3.ready = true;
 };
@@ -1139,19 +1213,22 @@ O3.realStands = function (T, scene, TR, tex, H, nearIdx, P, tang, onTrack) {
 // Brita (caixas de areia do mapa) e praias: polígono subdividido em triângulos de até ~6 m, assentado no relevo
 O3.sandMeshes = function (T, scene, TR, H, gravel, beach) {
   for (const kind of [0, 1]) {
-    const pos = [], uvs = [];
-    const put = (x, z) => { pos.push(x, H(x, z) + 0.06, z); uvs.push(x / 6, z / 6); };
+    // em blocos de 300 m (a câmera descarta o que está fora da vista) e triângulos de até 10 m acompanhando o relevo
+    const cells = new Map(); let pos, uvs;
+    const put = (x, z) => { pos.push(x, H(x, z) + 0.08, z); uvs.push(x / 6, z / 6); };
     const tri = (a, b, c, dep) => { const l = Math.max(Math.hypot(a[0] - b[0], a[1] - b[1]), Math.hypot(b[0] - c[0], b[1] - c[1]), Math.hypot(c[0] - a[0], c[1] - a[1]));
-      if (l > 6 && dep < 9) { const m = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; const ab = m(a, b), bc = m(b, c), ca = m(c, a); tri(a, ab, ca, dep + 1); tri(ab, b, bc, dep + 1); tri(ca, bc, c, dep + 1); tri(ab, bc, ca, dep + 1); return; }
+      if (l > 10 && dep < 9) { const m = (p, q) => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]; const ab = m(a, b), bc = m(b, c), ca = m(c, a); tri(a, ab, ca, dep + 1); tri(ab, b, bc, dep + 1); tri(ca, bc, c, dep + 1); tri(ab, bc, ca, dep + 1); return; }
+      const key = Math.floor((a[0] + b[0] + c[0]) / 900) + ',' + Math.floor((a[1] + b[1] + c[1]) / 900); if (!cells.has(key)) cells.set(key, [[], []]); [pos, uvs] = cells.get(key);
       put(a[0], a[1]); put(c[0], c[1]); put(b[0], b[1]); };
     for (const q of TR.sand) { if (q.kind !== kind) continue;
       const outer = q.rings[0], holes = q.rings.slice(1); const all = outer.concat(...holes);
       const f = T.ShapeUtils.triangulateShape(outer.map(([x, z]) => new T.Vector2(x, z)), holes.map((h) => h.map(([x, z]) => new T.Vector2(x, z))));
       for (const [a, b, c] of f) tri(all[a], all[b], all[c], 0); }
-    if (!pos.length) continue;
-    const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(pos, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(uvs, 2)); g.computeVertexNormals();
+    if (!cells.size) continue;
     const mat = (kind ? beach : gravel).clone(); mat.polygonOffset = true; mat.polygonOffsetFactor = -1; if (mat.map) { mat.map = mat.map.clone(); mat.map.needsUpdate = true; mat.map.repeat.set(1, 1); }
-    const m = new T.Mesh(g, mat); m.receiveShadow = true; m.userData.noElev = true; scene.add(m);
+    for (const [ps, us] of cells.values()) {
+      const g = new T.BufferGeometry(); g.setAttribute('position', new T.Float32BufferAttribute(ps, 3)); g.setAttribute('uv', new T.Float32BufferAttribute(us, 2)); g.computeVertexNormals();
+      const m = new T.Mesh(g, mat); m.receiveShadow = true; m.userData.noElev = true; scene.add(m); }
   }
 };
 // Vegetação típica de cada lugar (instanciada para pesar pouco)
@@ -1182,6 +1259,8 @@ O3.vegetation = function (T, scene, th, c) {
   else { trunkGeo = new T.CylinderGeometry(0.25, 0.35, 3, 6); crownGeo = new T.IcosahedronGeometry(2.8, 1); trunkY = 1.5; crownY = 5; crownCols = [0x2f6b2a, 0x3a7a30, 0x2a5f27, 0x4a8236]; }
   const trunk = trunkGeo ? new T.InstancedMesh(trunkGeo, lam({ color: shade(trunkCol) }), count) : null;
   const crown = new T.InstancedMesh(crownGeo, lam({ color: 0xffffff }), count);
+  if (trunk) trunk.userData.farHide = true; // de longe o tronco some sob a copa
+  crown.userData.lowGeo = crownGeo.type === 'IcosahedronGeometry' ? new T.IcosahedronGeometry(crownGeo.parameters.radius, 0) : crownGeo.type === 'ConeGeometry' ? new T.ConeGeometry(crownGeo.parameters.radius, crownGeo.parameters.height, 4) : null;
   let placed = 0, tries = 0; const col = new T.Color();
   // palmeiras-das-canárias na beira da água (Albert Park: Lakeside Drive): tronco grosso, copa de folhas arqueadas
   let palm = null, np = 0; const PW = th.palmWater;
@@ -1544,6 +1623,7 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   const redL = O3.mat('rainlight', () => new T.MeshBasicMaterial({ color: 0xff1a1a }));
   const tcamM = O3.mat('tcam' + (opts.tcam || 'k'), () => O3.pbr('paint', { color: opts.tcam ? 0xffe100 : 0x0b0c0e }));
   const parts = [];
+  const loft = (k, M, ps) => { const g = O3.loft(k, M, ps); g.userData.low = O3.loft(k, 12, 3); return g; }; // .low: versão leve para o carro distante
   const push = (geo, mat, x = 0, y = 0, z = 0, rx = 0, ry = 0, rz = 0) => { const m = new T.Object3D(); m.position.set(x, y, z); m.rotation.set(rx, ry, rz); m.updateMatrix(); parts.push({ geo, mat, matrix: m.matrix }); };
   const box = (w, h, d, mat, x, y, z, rx, ry, rz) => push(new T.BoxGeometry(w, h, d), mat, x, y, z, rx, ry, rz);
   // perfil (z, y) extrudado na largura x
@@ -1555,17 +1635,17 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   const wing = (zLE, y, chord, thick, ang, span, mat, x = 0, camber = 0.05) => prof(O3.airfoil(chord, thick, ang, camber).map(([dz, dy]) => [zLE + dz, y + dy]), span, mat, x, 0.003);
   // ---- carroceria ----
   // bico + célula de sobrevivência + capa do motor
-  push(O3.loft([
+  push(loft([
     [-2.9, 0.045, 0.2, 0.15, 2.4], [-2.6, 0.08, 0.255, 0.145, 2.6], [-2.2, 0.13, 0.33, 0.15, 2.8], [-1.78, 0.19, 0.44, 0.16, 3],
     [-1.3, 0.27, 0.54, 0.13, 3.2], [-0.85, 0.36, 0.6, 0.1, 3.4], [-0.3, 0.4, 0.58, 0.085, 3.4], [0.08, 0.41, 0.6, 0.085, 3.2],
     [0.55, 0.36, 0.76, 0.1, 3], [1.05, 0.27, 0.68, 0.12, 2.8], [1.6, 0.16, 0.55, 0.17, 2.6], [2.1, 0.09, 0.46, 0.23, 2.4], [2.32, 0.05, 0.42, 0.29, 2.2],
   ], O3.quality === 'alta' ? 44 : 28, O3.quality === 'alta' ? 10 : 5), bodyM);
   // tomada de ar sobre a cabeça do piloto (santantônio), descendo até a capa do motor
-  push(O3.loft([[-0.02, 0.1, 0.96, 0.66, 2.6], [0.18, 0.135, 1.03, 0.62, 2.8], [0.6, 0.12, 0.92, 0.6, 2.8], [1.15, 0.07, 0.76, 0.6, 2.6], [1.5, 0.03, 0.64, 0.58, 2.4]], 20, 5), bodyM);
+  push(loft([[-0.02, 0.1, 0.96, 0.66, 2.6], [0.18, 0.135, 1.03, 0.62, 2.8], [0.6, 0.12, 0.92, 0.6, 2.8], [1.15, 0.07, 0.76, 0.6, 2.6], [1.5, 0.03, 0.64, 0.58, 2.4]], 20, 5), bodyM);
   push(new T.CircleGeometry(1, 20), dark, 0, 0.84, -0.035, 0, Math.PI, 0); parts[parts.length - 1].matrix.multiply(new T.Matrix4().makeScale(0.085, 0.095, 1));
   // laterais (sidepods) com rampa descendente e entrada de ar
   for (const sx of [-1, 1]) {
-    push(O3.loft([
+    push(loft([
       [-0.62, 0.13, 0.57, 0.3, 4, sx * 0.56], [-0.48, 0.19, 0.6, 0.22, 4, sx * 0.56], [-0.1, 0.22, 0.59, 0.15, 3.6, sx * 0.55], [0.45, 0.19, 0.5, 0.12, 3.2, sx * 0.5],
       [0.95, 0.13, 0.38, 0.12, 3, sx * 0.42], [1.4, 0.06, 0.27, 0.14, 2.6, sx * 0.33],
     ], O3.quality === 'alta' ? 32 : 20, O3.quality === 'alta' ? 9 : 5), podM);
@@ -1573,7 +1653,7 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
     prof([[-0.45, 0.13], [-0.45, 0.6], [-0.4, 0.62], [-0.4, 0.13]], 0.02, carbon, sx * 0.79);  // defletor vertical
   }
   // abertura do cockpit e encosto de cabeça
-  push(O3.loft([[-0.82, 0.2, 0.615, 0.57, 2.2], [-0.5, 0.245, 0.62, 0.56, 2.4], [-0.1, 0.23, 0.625, 0.56, 2.2], [0.02, 0.12, 0.63, 0.58, 2]], 16, 4), dark);
+  push(loft([[-0.82, 0.2, 0.615, 0.57, 2.2], [-0.5, 0.245, 0.62, 0.56, 2.4], [-0.1, 0.23, 0.625, 0.56, 2.2], [0.02, 0.12, 0.63, 0.58, 2]], 16, 4), dark);
   box(0.03, 0.12, 0.6, accent, 0, 0.92, 1.0, -0.35);                         // barbatana
   box(0.07, 0.045, 0.13, tcamM, 0, 1.06, 0.12);                              // T-cam (preta no 1º carro, amarela no 2º)
   // assoalho, borda e difusor
@@ -1622,8 +1702,8 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
   helmet.add(hm, stripe, visor); body.add(helmet);
   // rodas: pneu com flanco arredondado, aro de 18", faixa do composto
   const wheels = [];
-  const tyreM = O3.mat('tyre2', () => O3.pbr('tyre', { color: 0x1b1b1e }));
-  const rimM = O3.mat('rim2', () => O3.pbr('metal', { color: 0x30343a, roughness: 0.32 }));
+  const tyreM = O3.mat('tyre2', () => O3.pbr('tyre', { color: new T.Color(0x1b1b1e).convertSRGBToLinear() }));
+  const rimM = O3.mat('rim2', () => O3.pbr('metal', { color: new T.Color(0x30343a).convertSRGBToLinear(), roughness: 0.32 }));
   const tyreGeo = (r, w) => { const pts = [[0.235, -w / 2], [0.3, -w / 2], [r - 0.012, -w / 2 + 0.01], [r, -w / 2 + 0.045], [r, w / 2 - 0.045], [r - 0.012, w / 2 - 0.01], [0.3, w / 2], [0.235, w / 2]].map(([a, b]) => new T.Vector2(a, b)); const gg = new T.LatheGeometry(pts, O3.quality === 'alta' ? 56 : 32); gg.rotateZ(Math.PI / 2); return gg; };
   for (const [x, z, w, front] of [[-0.79, -1.8, 0.29, 1], [0.79, -1.8, 0.29, 1], [-0.765, 1.6, 0.37, 0], [0.765, 1.6, 0.37, 0]]) {
     const r = 0.36; const steer = new T.Group(); steer.position.set(x, r, z); const spin = new T.Group(); steer.add(spin);
@@ -1635,14 +1715,34 @@ O3.makeCar = function (teamId, colorOverride, opts = {}) {
     const hub = new T.CylinderGeometry(0.05, 0.05, 0.05, 12); hub.rotateZ(Math.PI / 2); hub.translate(Math.sign(x) * (w / 2 - 0.02), 0, 0); wp.push({ geo: hub, mat: metal, matrix: new T.Matrix4() });
     O3.merge(wp).forEach((m) => spin.add(m));
     const ringMat = new T.MeshBasicMaterial({ color: 0xffd23b });
-    for (const sd of [-1, 1]) { const ring = new T.Mesh(new T.RingGeometry(0.29, 0.305, 36), ringMat); ring.rotation.y = sd * Math.PI / 2; ring.position.x = sd * (w / 2 + 0.002); spin.add(ring); }
-    // duto de freio e anteparo acima da roda dianteira
-    const duct = new T.Mesh(new T.CylinderGeometry(0.16, 0.16, 0.08, 14), carbon); duct.rotation.z = Math.PI / 2; duct.position.x = -Math.sign(x) * (w / 2 + 0.02); steer.add(duct);
-    if (front) { const deflector = new T.Mesh(new T.TorusGeometry(0.42, 0.008, 4, 16, 1.4), carbon); deflector.rotation.y = Math.PI / 2; deflector.rotation.z = 0.85; steer.add(deflector); }
+    // faixas do composto dos dois lados numa malha só (são círculos: não precisam girar com a roda)
+    const rp = [-1, 1].map((sd) => ({ geo: new T.RingGeometry(0.29, 0.305, 36), mat: ringMat, matrix: new T.Matrix4().makeRotationY(sd * Math.PI / 2).setPosition(sd * (w / 2 + 0.002), 0, 0) }));
+    O3.merge(rp).forEach((m) => steer.add(m));
+    // duto de freio e anteparo acima da roda dianteira (mesmo material: uma malha só)
+    const dp = [{ geo: new T.CylinderGeometry(0.16, 0.16, 0.08, 14), mat: carbon, matrix: new T.Matrix4().makeRotationZ(Math.PI / 2).setPosition(-Math.sign(x) * (w / 2 + 0.02), 0, 0) }];
+    if (front) dp.push({ geo: new T.TorusGeometry(0.42, 0.008, 4, 16, 1.4), mat: carbon, matrix: new T.Matrix4().makeRotationFromEuler(new T.Euler(0, Math.PI / 2, 0.85)) });
+    O3.merge(dp).forEach((m) => steer.add(m));
     g.add(steer); wheels.push({ steer, spin, ring: ringMat, r, front });
   }
-  g.userData = { wheels, helmet, body, tyre: null, roll: 0 };
+  // versão distante: o carro inteiro numa malha só, com as cores dos materiais nos vértices (1 chamada de desenho em vez de ~48)
+  const lp = parts.map((q) => (q.geo.userData.low ? Object.assign({}, q, { geo: q.geo.userData.low }) : q)).concat([{ geo: new T.SphereGeometry(0.135, 8, 6), mat: accent, matrix: new T.Matrix4().compose(hm.position, hm.quaternion, hm.scale) }]);
+  for (const [x, z, w] of [[-0.79, -1.8, 0.29], [0.79, -1.8, 0.29], [-0.765, 1.6, 0.37], [0.765, 1.6, 0.37]]) lp.push({ geo: new T.CylinderGeometry(0.36, 0.36, w, 12).rotateZ(Math.PI / 2), mat: tyreM, matrix: new T.Matrix4().makeTranslation(x, 0.36, z) });
+  const lo = new T.Mesh(O3.mergeColored(lp, new T.Color(liv[0]).convertSRGBToLinear()), O3.mat('lod', () => new T.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.15 })));
+  lo.visible = false; lo.castShadow = true; body.add(lo);
+  // sombra de contato: fora do alcance do mapa de sombras (carros longe do foco) o carro não fica "flutuando"
+  const blob = new T.Mesh(O3._blobG || (O3._blobG = new T.PlaneGeometry(2.3, 6.2).rotateX(-Math.PI / 2)), O3.mat('blob', () => new T.MeshBasicMaterial({ map: O3.canvasTex(64, 128, (gx, w, h) => { const gr = gx.createRadialGradient(w / 2, h / 2, 4, w / 2, h / 2, w / 2); gr.addColorStop(0, 'rgba(0,0,0,.8)'); gr.addColorStop(1, 'rgba(0,0,0,0)'); gx.setTransform(1, 0, 0, 2, 0, -h / 2); gx.fillStyle = gr; gx.fillRect(0, 0, w, h * 2); }, false), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2 })));
+  blob.position.y = 0.03; blob.visible = false; g.add(blob);
+  g.userData = { wheels, helmet, body, lo, blob, tyre: null, roll: 0 };
   return g;
+};
+// junta peças de materiais diferentes numa geometria só, guardando a cor de cada material nos vértices
+O3.mergeColored = function (parts, mapColor) {
+  const T = THREE; const gs = []; let n = 0;
+  for (const p of parts) { const g = p.geo.index ? p.geo.toNonIndexed() : p.geo.clone(); g.applyMatrix4(p.matrix); if (!g.attributes.normal) g.computeVertexNormals();
+    const c = p.mat.map ? mapColor : p.mat.color || new T.Color(0x222222); gs.push([g, c]); n += g.attributes.position.count; }
+  const pos = new Float32Array(n * 3), nor = new Float32Array(n * 3), col = new Float32Array(n * 3); let o = 0;
+  for (const [g, c] of gs) { const k = g.attributes.position.count; pos.set(g.attributes.position.array, o * 3); nor.set(g.attributes.normal.array, o * 3); for (let i = 0; i < k; i++) col.set([c.r, c.g, c.b], (o + i) * 3); o += k; g.dispose(); }
+  const geo = new T.BufferGeometry(); geo.setAttribute('position', new T.BufferAttribute(pos, 3)); geo.setAttribute('normal', new T.BufferAttribute(nor, 3)); geo.setAttribute('color', new T.BufferAttribute(col, 3)); return geo;
 };
 
 
@@ -1656,7 +1756,7 @@ O3.makeSafetyCar = function () {
   push(O3.loft([[-0.95, 0.6, 0.86, 0.8, 3], [-0.6, 0.72, 1.2, 0.8, 4], [0.3, 0.72, 1.22, 0.8, 4], [1.25, 0.6, 0.95, 0.82, 3]], 24, 5), glass);
   push(new T.BoxGeometry(1.8, 0.06, 0.3), paintM, 0, 0.86, 2.2);
   const merged = O3.merge(parts); merged.forEach((m) => { m.castShadow = true; body.add(m); });
-  const tyre = O3.pbr('tyre', { color: 0x151517 }); const rim = O3.pbr('metal', { color: 0xc0c4c8 });
+  const tyre = O3.pbr('tyre', { color: new T.Color(0x151517).convertSRGBToLinear() }); const rim = O3.pbr('metal', { color: 0xc0c4c8 });
   const wls = [];
   for (const [x, z] of [[-0.88, -1.45], [0.88, -1.45], [-0.88, 1.4], [0.88, 1.4]]) {
     const wg = new T.Group(); wg.position.set(x, 0.34, z); g.add(wg); wls.push(wg);
@@ -1725,6 +1825,11 @@ O3.frame = function (dists, focusId) {
   const now = performance.now(); const dt = Math.min(0.25, (now - (O3._t || now)) / 1000); O3._t = now;
   const ease = (rate) => 1 - Math.exp(-rate * dt);
   if (renderer.domElement.parentNode !== host) host.appendChild(renderer.domElement);
+  // resolução adaptativa: se o quadro passa de ~24 ms (menos de 40 fps), desenha com menos pixels; se sobra folga, volta a subir
+  { const a = O3._adapt || (O3._adapt = { ema: 16, t: now, max: renderer.getPixelRatio() }); if (O3._adapt.r !== renderer) Object.assign(a, { r: renderer, max: renderer.getPixelRatio(), t: now, ema: 16 });
+    if (dt < 0.2) a.ema += (dt * 1000 - a.ema) * 0.05; // ignora travadas isoladas (montagem da cena, aba escondida)
+    if (now - a.t > 1500) { a.t = now; const pr = renderer.getPixelRatio(); const nx = a.ema > 24 ? Math.max(0.6, pr - 0.15) : a.ema < 18 ? Math.min(a.max, pr + 0.1) : pr;
+      if (Math.abs(nx - pr) > 0.01) { renderer.setPixelRatio(nx); if (O3.r.fx) O3.r.fx.comp.setPixelRatio(nx); O3._w = 0; } } }
   const w = host.clientWidth, hgt = host.clientHeight;
   if (w && hgt && (O3._w !== w || O3._h !== hgt)) { O3._w = w; O3._h = hgt; renderer.setSize(w, hgt, false); renderer.domElement.style.width = '100%'; renderer.domElement.style.height = '100%'; camera.aspect = w / hgt; camera.updateProjectionMatrix();
     if (O3.r.fx) { const pr = renderer.getPixelRatio(); O3.r.fx.comp.setSize(w, hgt); O3.r.fx.fxaa.material.uniforms.resolution.value.set(1 / (w * pr), 1 / (hgt * pr)); O3.r.fx.bloom.resolution.set(w / 2, hgt / 2); } }
@@ -1825,10 +1930,13 @@ O3.frame = function (dists, focusId) {
       m.rotation.x = Math.atan((yAt(o.d + 2.5 / L) - yAt(o.d - 2.5 / L)) / 5); // sobe e desce com a pista
       // arfagem (freada abaixa o bico) e rolagem (carroceria inclina para fora da curva)
       const vv = (dd) => O3.speedAt(prof, dd); const v0 = vv(o.d); const acc = (vv(o.d + 6 / L) ** 2 - vv(o.d - 6 / L) ** 2) / 24;
-      const lat_g = v0 * v0 * (O3.r.kap ? O3.r.kap[p0.j] : 0); const moving = R.lap > 0 && !c.dnf && !o.pit;
+      const lat_g = v0 * v0 * O3.r.kapL[p0.j]; const moving = R.lap > 0 && !c.dnf && !o.pit;
       ud0.pitch = (ud0.pitch || 0) + ((moving ? U.clamp(acc, -50, 15) * 0.00045 : 0) - (ud0.pitch || 0)) * ease(6);
       ud0.roll = (ud0.roll || 0) + ((moving ? U.clamp(lat_g, -50, 50) * 0.0004 : 0) - (ud0.roll || 0)) * ease(6);
-      if (ud0.body) { ud0.body.rotation.x = ud0.pitch; ud0.body.rotation.z = ud0.roll; ud0.body.position.y = -Math.abs(ud0.roll) * 0.3; } }
+      // em cima da zebra o carro trepida; em alta o downforce assenta o carro no asfalto
+      const onKerb = moving && UI.speed && (lat > wR(p0.j) - 0.9 || lat < -(wL(p0.j) - 0.9));
+      const shake = onKerb ? Math.sin(now * 0.11 + (O3.pers[c.id] || 0) * 40) * 0.012 * Math.min(1, v0 / 40) : 0;
+      if (ud0.body) { ud0.body.rotation.x = ud0.pitch; ud0.body.rotation.z = ud0.roll + shake * 0.6; ud0.body.position.y = -Math.abs(ud0.roll) * 0.3 - (moving ? 0.03 * Math.min(1, (v0 / 85) ** 2) : 0) + shake; } }
     m.visible = !c._hidden && !(c.dnf && R.lap - c.laps > 1);
     // rodas: giro, esterço e cor do composto
     const ud = m.userData; let travel = prevD === undefined ? 0 : ((o.d - prevD + 1.5) % 1 - 0.5) * L;
@@ -1838,8 +1946,10 @@ O3.frame = function (dists, focusId) {
     ud.steer = (ud.steer || 0) + (steer - (ud.steer || 0)) * ease(10);
     for (const wh of ud.wheels) { wh.spin.rotation.x -= travel / wh.r; if (wh.front) wh.steer.rotation.y = -ud.steer * 0.5; }
     if (ud.tyre !== c.tyre) { ud.tyre = c.tyre; ud.wheels.forEach((wh) => wh.ring.color.setHex(O3.TYRE_COLOR[c.tyre] || 0xffffff)); }
-    const far = Math.hypot(p.x - camPos.x, p.z - camPos.z) > 90;
-    (m.userData.body || m).children.forEach((ch) => { if (ch.isMesh) ch.castShadow = !far; });
+    // longe da câmera vale a versão simplificada (o carro em foco é sempre o completo)
+    const lod = c.id !== focusId && Math.hypot(p.x - camPos.x, p.z - camPos.z) > 50;
+    ud.blob.visible = m.visible && Math.hypot(p.x - sun.target.position.x, p.z - sun.target.position.z) > 38; // fora do mapa de sombras (±45 m do foco)
+    if (ud.lodOn !== lod) { ud.lodOn = lod; ud.body.children.forEach((ch) => { if (ch.isMesh) ch.visible = ch === ud.lo ? lod : !lod; }); ud.wheels.forEach((wh) => (wh.steer.visible = !lod)); }
   }
   // safety car: estacionado no fim do pit lane; sai quando é acionado, segura o pelotão e volta aos boxes
   if (!O3.scCar) {
@@ -1859,7 +1969,7 @@ O3.frame = function (dists, focusId) {
   // câmera
   const focus = live.find((o) => o.c.id === focusId);
   const car = O3.cars[focusId];
-  Object.values(O3.cars).forEach((m) => (m.userData.helmet.visible = true));
+  Object.values(O3.cars).forEach((m) => (m.userData.helmet.visible = !m.userData.lodOn));
   if (focus && car) {
     const mode = O3.mode;
     const fwd = new T.Vector3(); car.getWorldDirection(fwd); fwd.negate(); // frente do carro (-Z local)
@@ -1927,6 +2037,7 @@ O3.frame = function (dists, focusId) {
     // sombra acompanha o carro em foco
     { const sdv = O3.r.atm.sunDir; sun.position.set(car.position.x + sdv.x * 160, car.position.y + Math.max(60, sdv.y * 160), car.position.z + sdv.z * 160); } sun.target.position.copy(car.position); sun.target.updateMatrixWorld();
   }
+  O3.chunkLod(O3.r.chunks, camera.position, scene.fog.far);
   if (O3.r.fx) O3.r.fx.comp.render(); else renderer.render(scene, camera);
   // HUD
   const hud = document.getElementById('o3hud'); const c = R.cars.find((x) => x.id === focusId);
