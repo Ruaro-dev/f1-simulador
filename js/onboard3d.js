@@ -635,6 +635,11 @@ O3.build = function (tid) {
   if (th.armco) for (const sd of [1, -1]) for (let j = 0; j < N; j++) if (!wKind[sd][j]) wKind[sd][j] = 2; // Mônaco: guard-rail por toda a volta
   const realFence = { 1: fLat[1].filter((v) => v > 0).length > N * 0.2, '-1': fLat[-1].filter((v) => v > 0).length > N * 0.2 };
   const wallP = (j) => allow[1][j], wallN = (j) => -allow[-1][j];
+  const open = { 1: new Uint8Array(N), '-1': new Uint8Array(N) }; // openInside: sem muro nem tela por dentro das curvas (miolo aberto, como em Xangai)
+  if (th.openInside) { const ew = Math.ceil(25 / ds3); for (let i = 0; i < N; i++) if (isCorner(i)) { const sd = -outerSide(i); for (let d = -ew; d <= ew; d++) open[sd][(i + d + N) % N] = 1; } }
+  if (th.openInside) for (const sd of [1, -1]) { const o = open[sd]; const s0 = o.indexOf(1); if (s0 < 0) continue; // sem pedaços de muro soltos (< 60 m) entre duas aberturas
+    for (let k = 0, run = 0; k <= N; k++) { const i = (s0 + k) % N; if (k < N && !o[i]) { run++; continue; } if (run && run * ds3 < 60) for (let r = 1; r <= run; r++) o[(i - r + N) % N] = 1; run = 0; } }
+  const wOn = (sd) => (i) => !inTun(i) && !open[sd][i];
   // escape: asfalto (com faixas pintadas, se houver) ou brita do lado de fora das curvas
   const asphRun = lam({ map: th.stripes ? tex.stripes : tex.runoff, side: T.DoubleSide });
   const gravelMat = lam({ map: tex.gravel, side: T.DoubleSide });
@@ -668,12 +673,12 @@ O3.build = function (tid) {
   const zMat = new Map(); const zWall = (ads, sd) => { const key = JSON.stringify(ads) + sd; if (!zMat.has(key)) zMat.set(key, lam({ map: adTex(sd > 0 ? Math.PI / 2 : -Math.PI / 2, ads), side: T.DoubleSide })); return zMat.get(key); };
   const adsOf = (j, sd) => { const z = zoneOf(j); return z && (sd > 0 ? z.R : z.L) || null; };
   if (th.zones) for (const sd of [1, -1]) { const wf = sd > 0 ? wallP : wallN; // trechos com placas próprias
-    for (const z of th.zones) { const ads = sd > 0 ? z.R : z.L; if (!ads) continue; const m = zWall(ads, sd);
-      runs((i) => inZ(z, i / N) && !inCastle(i) && wKind[sd][i] !== 2, (a, b) => ribbon(wf, wf, sd > 0 ? 0 : 1.15, sd > 0 ? 1.15 : 0, m, wallV, a, b)); } }
-  runs((i) => !inCastle(i) && wKind[1][i] !== 2 && !adsOf(i, 1), (a, b) => ribbon(wallP, wallP, 0, 1.15, wallR, wallV, a, b));
-  runs((i) => !inCastle(i) && wKind[-1][i] !== 2 && !adsOf(i, -1), (a, b) => ribbon(wallN, wallN, 1.15, 0, wallL, wallV, a, b));
-  runs((i) => !inCastle(i) && wKind[1][i] !== 2, (a, b) => ribbon(wallP, (j) => wallP(j) + 0.35, 1.15, 1.15, capM, 4, a, b));
-  runs((i) => !inCastle(i) && wKind[-1][i] !== 2, (a, b) => ribbon((j) => wallN(j) - 0.35, wallN, 1.15, 1.15, capM, 4, a, b));
+    for (const z of th.zones) { const ads = sd > 0 ? z.R : z.L; if (!ads) continue; const m = zWall(ads, sd); const zh = z.h || 1.15;
+      runs((i) => inZ(z, i / N) && !inCastle(i) && wKind[sd][i] !== 2 && !open[sd][i], (a, b) => ribbon(wf, wf, sd > 0 ? 0 : zh, sd > 0 ? zh : 0, m, wallV, a, b)); } } // z.h: placas altas (muro longe, duas fileiras)
+  runs((i) => !inCastle(i) && wKind[1][i] !== 2 && !adsOf(i, 1) && !open[1][i], (a, b) => ribbon(wallP, wallP, 0, 1.15, wallR, wallV, a, b));
+  runs((i) => !inCastle(i) && wKind[-1][i] !== 2 && !adsOf(i, -1) && !open[-1][i], (a, b) => ribbon(wallN, wallN, 1.15, 0, wallL, wallV, a, b));
+  runs((i) => !inCastle(i) && wKind[1][i] !== 2 && !open[1][i], (a, b) => ribbon(wallP, (j) => wallP(j) + 0.35, 1.15, 1.15, capM, 4, a, b));
+  runs((i) => !inCastle(i) && wKind[-1][i] !== 2 && !open[-1][i], (a, b) => ribbon((j) => wallN(j) - 0.35, wallN, 1.15, 1.15, capM, 4, a, b));
   { // guard-rail (lâmina de aço em dois níveis, com postes), onde o mapa diz que é guard-rail
     const armM = lam({ color: 0xc3c8ce, side: T.DoubleSide }); const posts = [];
     for (const sd of [1, -1]) { const wf = sd > 0 ? wallP : wallN;
@@ -692,9 +697,9 @@ O3.build = function (tid) {
   const fenceAll = street || th.fenceAll;
   if (th.wallLine) { const yl = lam({ color: th.wallLine, side: T.DoubleSide }); // faixa pintada no pé do muro
     ribbon((j) => wallP(j) - 0.35, wallP, 0.028, 0.028, yl, 8); ribbon(wallN, (j) => wallN(j) + 0.35, 0.028, 0.028, yl, 8); }
-  if (th.fenceAll) runs((i) => !inTun(i), (a, b) => { // topo da tela inclinado para dentro, como em Albert Park
-    ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) - 0.7, 4.2, 5.0, fenceMat, 3, a, b, { shadow: false }); ribbon((j) => wallN(j) + 0.7, (j) => wallN(j) - 0.3, 5.0, 4.2, fenceMat, 3, a, b, { shadow: false }); });
-  if (fenceAll) runs((i) => !inTun(i), (a, b) => { ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) + 0.3, 1.15, 4.2, fenceMat, 3, a, b, { shadow: false }); ribbon((j) => wallN(j) - 0.3, (j) => wallN(j) - 0.3, 4.2, 1.15, fenceMat, 3, a, b, { shadow: false }); });
+  if (th.fenceAll) { // topo da tela inclinado para dentro, como em Albert Park
+    runs(wOn(1), (a, b) => ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) - 0.7, 4.2, 5.0, fenceMat, 3, a, b, { shadow: false })); runs(wOn(-1), (a, b) => ribbon((j) => wallN(j) + 0.7, (j) => wallN(j) - 0.3, 5.0, 4.2, fenceMat, 3, a, b, { shadow: false })); }
+  if (fenceAll) { runs(wOn(1), (a, b) => ribbon((j) => wallP(j) + 0.3, (j) => wallP(j) + 0.3, 1.15, 4.2, fenceMat, 3, a, b, { shadow: false })); runs(wOn(-1), (a, b) => ribbon((j) => wallN(j) - 0.3, (j) => wallN(j) - 0.3, 4.2, 1.15, fenceMat, 3, a, b, { shadow: false })); }
   else {
     // com alambrado mapeado: só onde ele existe, na distância real (nunca antes do muro)
     const fP = (j) => Math.max(wallP(j) + 0.3, fLat[1][j]), fN = (j) => Math.min(wallN(j) - 0.3, -fLat[-1][j]);
@@ -705,7 +710,7 @@ O3.build = function (tid) {
   }
   { // postes do alambrado a cada ~6 m
     const pts = []; const addPosts = (latf, a, b) => { for (let d = a; d < b; d += 6 / L) { const p = at(d, latf(Math.floor(((d % 1) + 1) % 1 * N) % N)); pts.push(p); } };
-    if (fenceAll) runs((i) => !inTun(i), (a, b) => { addPosts((j) => wallP(j) + 0.3, a, b); addPosts((j) => wallN(j) - 0.3, a, b); });
+    if (fenceAll) { runs(wOn(1), (a, b) => addPosts((j) => wallP(j) + 0.3, a, b)); runs(wOn(-1), (a, b) => addPosts((j) => wallN(j) - 0.3, a, b)); }
     else {
       if (realFence[1]) runs((i) => fLat[1][i] > 0, (a, b) => addPosts((j) => Math.max(wallP(j) + 0.3, fLat[1][j]), a, b)); else runs((i) => isCorner(i) && outerSide(i) > 0, (a, b) => addPosts((j) => wallP(j) + 0.3, a, b));
       if (realFence[-1]) runs((i) => fLat[-1][i] > 0, (a, b) => addPosts((j) => Math.min(wallN(j) - 0.3, -fLat[-1][j]), a, b)); else runs((i) => isCorner(i) && outerSide(i) < 0, (a, b) => addPosts((j) => wallN(j) - 0.3, a, b));
@@ -718,7 +723,7 @@ O3.build = function (tid) {
   // matriz de um objeto apoiado na pista: frente ao longo do traçado (z local), x local para a direita/esquerda
   const placeM = (p, y, roll = 0) => { eC.set(0, Math.atan2(p.tx, p.tz), 0); qC.setFromEuler(eC); if (roll) { qT.setFromAxisAngle(zAx, roll); qC.multiply(qT); } return mtxC.compose(vC.set(p.x, y, p.z), qC, one); };
   if (th.fenceAll) { // braços inclinados no alto dos postes da tela
-    const arms = []; runs((i) => !inTun(i), (a, b) => { for (let d = a; d < b; d += 6 / L) { const j = Math.floor(((d % 1) + 1) % 1 * N) % N; arms.push([at(d, wallP(j) - 0.2), 1], [at(d, wallN(j) + 0.2), -1]); } });
+    const arms = []; for (const sd of [1, -1]) runs(wOn(sd), (a, b) => { for (let d = a; d < b; d += 6 / L) { const j = Math.floor(((d % 1) + 1) % 1 * N) % N; arms.push([at(d, sd > 0 ? wallP(j) - 0.2 : wallN(j) + 0.2), sd]); } });
     const im = new T.InstancedMesh(new T.BoxGeometry(0.07, 1.3, 0.07), lam({ color: 0x8f959c }), Math.max(1, arms.length));
     arms.forEach(([p, sd], i) => im.setMatrixAt(i, placeM(p, 4.6, -sd * 0.9))); scene.add(im);
   }
