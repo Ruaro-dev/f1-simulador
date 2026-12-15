@@ -388,7 +388,7 @@ O3.atmos = function (T, renderer, scene, th) {
   const dome = new T.Mesh(new T.SphereGeometry(4000, 48, 24), mat); dome.renderOrder = -10; dome.frustumCulled = false;
   scene.add(dome); scene.background = null;
   // nuvens (dia/nublado/entardecer) ou estrelas (noite)
-  if (th.time === 'night') {
+  if (th.time === 'night' && !th.noStars) { // noStars: céu sem estrelas (luz dos refletores, como em Sakhir)
     const n = 1600, pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) { const u = Math.random() * 2 * Math.PI, v = 0.08 + Math.random() * 0.9; const r = 3800; pos[i * 3] = Math.cos(u) * Math.sqrt(1 - v * v) * r; pos[i * 3 + 1] = v * r; pos[i * 3 + 2] = Math.sin(u) * Math.sqrt(1 - v * v) * r; }
     const g = new T.BufferGeometry(); g.setAttribute('position', new T.BufferAttribute(pos, 3));
