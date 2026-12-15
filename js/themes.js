@@ -15,6 +15,7 @@
 // wallLine: faixa pintada no pé do muro; wallAds: placas do muro [fundo, letra, texto]; laneDash: tracejado de via pública;
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
 // zones: [{ a, b, L, R: placas de cada lado, gap (ou gapL/gapR): m até o muro, h: altura das placas }]; clouds: nº de nuvens; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
+// sky: { top, mid, hor } cores do céu; adBack: verso liso nas placas; xBridge: { bg, fg, txt } ponte no cruzamento em desnível; bldStands: [[índice do prédio do mapa, altura, cobertura]];
 // kerbEdge: faixa clara junto à zebra; noSausage: sem salsichas; openInside: sem muro por dentro das curvas; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
 // distBoards: frações das tomadas de curva com placas 200/150/100/50; city.always: horizonte sintético mesmo com prédios do mapa;
 // standsAt: [fração, lado, comprimento, degraus]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
@@ -79,7 +80,38 @@ DATA.THEMES = {
     crowd: ['#d8d8d8', '#3b3f46', '#a33a3a', '#ececec', '#2c4a7a', '#d8b04a'],
     marks: [{ type: 'wings', at: 0.995, side: -1, off: 60 }],
     city: { dir: 'L', dist: 2000, count: 170, h: [70, 160], colors: ['#d2d5da', '#bfc4cb', '#e0ddd6'], always: true } },
-  jpn: { time: 'day', ground: '#4b7f36', grass: ['#4b8236', '#56903f'], runoff: 'gravel', trees: 'pine', treeDensity: 1, crowd: ['#ffffff', '#d71920', '#1e4fa8'],
+  // Suzuka conforme o onboard da pole de 2026: placas de cada trecho, escapes pintados, pórticos, ponte do cruzamento e
+  // as arquibancadas cobertas (prédios do mapa que viram arquibancada); céu claro enevoado e grama seca de março
+  jpn: { kerb: ['#d6262e', '#ffffff'], clouds: 4, fenceAll: true, adBack: true, noTecpro: true, noSausage: true, runoff: 'gravel',
+    sky: { top: 0x7f9dbd, mid: 0xbccad6, hor: 0xe3e4e0 }, fogFar: 2600, time: 'day',
+    ground: '#9a9466', grass: ['#a39c6b', '#aba476'], trees: 'decid', treeDensity: 0.8, treeScale: 1.2,
+    crowd: ['#ececec', '#3b3f46', '#d71920', '#2c4a7a', '#e9e2d0', '#1d1d1d'], standRoof: '#e8eaec',
+    wallAds: [['#15151e', '#ffffff', 'SUZUKA']],
+    zones: (() => { const x4 = (...a) => [0, 1, 2, 3].map((i) => a[i % a.length]);
+      const arm = x4(['#24a54a', '#ffffff', 'SUZUKA'], ['#2385cf', '#ffffff', 'JAPANESE GP']), pir = x4(['#f6c500', '#d2141e', 'PADDOCK MANAGER'], ['#f6c500', '#1b1b1b', 'SUZUKA']),
+        sfc = x4(['#332d6e', '#5cc4f5', 'SUZUKA']), glb = x4(['#1c1d21', '#ffffff', 'SUZUKA'], ['#1c1d21', '#bfd730', 'JAPANESE GP']), len = x4(['#e2231a', '#ffffff', 'SUZUKA']),
+        mot = x4(['#2a2c30', '#ffffff', 'JAPANESE GP']), suz = x4(['#1b1c20', '#f2d21b', 'SUZUKA'], ['#1b1c20', '#e10600', 'PADDOCK MANAGER']), qat = x4(['#5c0f2e', '#f2e6ea', 'JAPANESE GP']),
+        amx = x4(['#006fcf', '#ffffff', 'SUZUKA']), par = x4(['#0d47c0', '#ffffff', 'SUZUKA'], ['#15151e', '#ffffff', 'JAPANESE GP']),
+        hnk = x4(['#1f7a3c', '#ffffff', 'SUZUKA'], ['#1f4aa8', '#ffffff', 'JAPANESE GP']), msc = x4(['#1b2350', '#ffffff', 'SUZUKA']),
+        lv = x4(['#26244f', '#d8b26a', 'SUZUKA']), alw = x4(['#1f6f78', '#ffffff', 'SUZUKA'], ['#1f6f78', '#ffffff', 'JAPANESE GP']);
+      return [{ a: 0.975, b: 0.09, L: arm, R: arm, h: 1.5 }, { a: 0.09, b: 0.195, L: pir, R: pir, h: 1.5 }, { a: 0.195, b: 0.26, L: pir, R: sfc, h: 1.5 }, { a: 0.26, b: 0.34, L: glb, R: glb, h: 1.5 },
+        { a: 0.34, b: 0.385, L: mot, R: len, h: 1.5 }, { a: 0.385, b: 0.405, L: suz, R: qat, h: 1.5 }, { a: 0.405, b: 0.47, L: qat, R: qat, h: 1.5 }, { a: 0.47, b: 0.535, L: amx, R: amx, h: 1.5 },
+        { a: 0.535, b: 0.57, L: amx, R: par, h: 1.5 }, { a: 0.57, b: 0.70, L: hnk, R: hnk, h: 1.5 }, { a: 0.70, b: 0.835, L: msc, R: msc, h: 1.5 }, { a: 0.835, b: 0.88, L: lv, R: lv, h: 1.5 },
+        { a: 0.88, b: 0.975, L: alw, R: alw, h: 1.5 }]; })(),
+    // escapes pintados: verde por fora do T1-T2, da Degner, da Spoon, da 130R e da chicane; vinho por dentro da Degner 2; azul no miolo do hairpin
+    paint: [{ a: 0.10, b: 0.17, side: -1, w: 4, col: '#2e9b4a', kerb: true }, { a: 0.385, b: 0.402, side: -1, w: 4, col: '#2e9b4a', col2: '#2f6fd1', kerb: true },
+      { a: 0.414, b: 0.43, side: 1, w: 18, col: '#6d1a36', col2: '#2e9b4a', kerb: true }, { a: 0.49, b: 0.51, side: -1, w: 12, col: '#2b6cc4', kerb: true },
+      { a: 0.512, b: 0.53, side: 1, w: 3, col: '#2e9b4a', kerb: true }, { a: 0.645, b: 0.70, side: 1, w: 6, col: '#2e9b4a', col2: '#2f6fd1', kerb: true },
+      { a: 0.85, b: 0.875, side: -1, w: 4, col: '#2e9b4a', kerb: true }, { a: 0.925, b: 0.935, side: 1, w: 5, col: '#2e9b4a', kerb: true },
+      { a: 0.932, b: 0.948, side: -1, w: 5, col: '#2e9b4a', col2: '#2f6fd1', kerb: true }, { a: 0.955, b: 0.975, side: -1, w: 3, col: '#2e9b4a', kerb: true }],
+    banners: [{ span: 14, at: 0.075, bg: '#24a54a', txt: 'JAPANESE GRAND PRIX' }, { span: 12, at: 0.80, bg: '#1b2350', txt: 'SUZUKA' }, { span: 12, at: 0.812, bg: '#1b2350', txt: 'SUZUKA' },
+      { span: 12, at: 0.828, bg: '#26244f', fg: '#d8b26a', txt: 'SUZUKA' }, { span: 12, at: 0.836, bg: '#26244f', fg: '#d8b26a', txt: 'PADDOCK MANAGER' }],
+    xBridge: { bg: '#5c0f2e', fg: '#f2e6ea', txt: 'JAPANESE GRAND PRIX' },
+    distBoards: [0.108, 0.388, 0.49, 0.64, 0.922],
+    // arquibancadas cobertas do mapa: reta (frente e fundo), fim da reta, T1-T2, Esses, Dunlop, antes do hairpin, chicane, última curva
+    bldStands: [[7, 12, true], [2, 14, true], [15, 18, true], [0, 12, true], [38, 14, true], [42, 14, true], [24, 10, false], [5, 10, false], [1, 10, false], [57, 10, false],
+      [3, 12, false], [12, 12, false], [6, 12, true], [28, 10, false], [36, 10, false]],
+    standsAt: [[0.175, -1, 120, 8], [0.40, -1, 100, 6], [0.495, 1, 120, 8], [0.632, 1, 150, 8], [0.912, 1, 120, 10]],
     marks: [{ type: 'ferris', at: 0.077, side: 1, off: 260 }], hills: true },
   bhr: { time: 'night', ground: '#c9a874', grass: null, runoff: 'asphalt', stripes: ['#c8102e', '#f2f2f2'], trees: 'palm', treeDensity: 0.25, crowd: ['#c8102e', '#ffffff'],
     marks: [{ type: 'tower', at: 0.009, side: 1, off: 75, h: 55, color: '#d9d4c6' }] },
