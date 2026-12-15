@@ -15,7 +15,7 @@
 // wallLine: faixa pintada no pé do muro; wallAds: placas do muro [fundo, letra, texto]; laneDash: tracejado de via pública;
 // lamps: postes de rua; palmWater: palmeiras a até N m da água; banners: pórticos sobre a reta { at: [frações], bg, txt, sub }
 // zones: [{ a, b, L, R: placas de cada lado, gap: m até o muro }]; paint: faixas pintadas { a, b, side, w, col, col2, kerb };
-// kerbEdge: faixa clara junto à zebra; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
+// kerbEdge: faixa clara junto à zebra; noSausage: sem salsichas; runoffColor; noTecpro: sem barreiras de pneus; lanes: tracejados extras { a, b, at }; crossLines: linhas amarelas atravessando;
 // distBoards: frações das tomadas de curva com placas 200/150/100/50; city.always: horizonte sintético mesmo com prédios do mapa;
 // standsAt: [fração, lado, comprimento, degraus]; banners: [{ at, bg, fg, txt, sub }]; // stands: arquibancadas temporárias na reta e nas curvas lentas; standRoof: cor da cobertura; treeScale: tamanho das árvores; fogFar: alcance da névoa (m)
 // marks: marcos { type, at: fração da volta, side: +1 direita / -1 esquerda (sentido da corrida), off: metros }
@@ -48,7 +48,7 @@ DATA.THEMES = {
     city: { dir: 'N', dist: 3200, count: 60, h: [40, 220], colors: ['#9aa4b0', '#c3c9d1', '#6f7a88'] } },
   // Xangai conforme o onboard da pole de 2026: placas de cada trecho, escapes pintados, pórticos, grandes arquibancadas e o horizonte de Anting
   // (as cores e a ordem são as reais; os textos das placas são neutros, sem marcas)
-  chn: { kerb: ['#d6262e', '#ffffff'], wallGap: [7, 18], fenceAll: true, runoff: 'asphalt', runoffColor: '#8f8d88', noTecpro: true,
+  chn: { kerb: ['#d6262e', '#ffffff'], wallGap: [7, 18], fenceAll: true, runoff: 'asphalt', runoffColor: '#8f8d88', noTecpro: true, noSausage: true,
     wallAds: [['#15151e', '#ffffff', 'SHANGHAI']],
     zones: (() => { const x4 = (...a) => [0, 1, 2, 3].map((i) => a[i % a.length]);
       const hnk = x4(['#1c7a3c', '#ffffff', 'SHANGHAI'], ['#1f4aa8', '#ffffff', 'CHINESE GP']), tag = x4(['#0b0b0d', '#ffffff', 'SHANGHAI']),

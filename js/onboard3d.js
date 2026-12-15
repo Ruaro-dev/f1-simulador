@@ -595,7 +595,7 @@ O3.build = function (tid) {
       let chic = false; for (let d = 8; d <= near && !chic; d += 4) for (const q of [(i + d) % N, (i - d + N) % N]) if (apex(q) && -outerSide(q) === -sd && vAt(q) < 50) chic = true;
       if (chic) sp.push([i, sd, sd > 0 ? wR(i) + kerbW + 0.5 : -(wL(i) + kerbW + 0.5)]);
       if (th.sausageExit) { const e = (i + Math.round(40 / ds3)) % N; const so = outerSide(e); if (exitZ(e)) sp.push([e, so, so > 0 ? wR(e) + kerbW + 0.5 : -(wL(e) + kerbW + 0.5)]); } }
-    if (sp.length) { const sg = new T.CylinderGeometry(0.28, 0.28, 3.6, 10, 1, false, 0, Math.PI); sg.rotateZ(Math.PI / 2); sg.rotateY(Math.PI / 2);
+    if (sp.length && !th.noSausage) { const sg = new T.CylinderGeometry(0.28, 0.28, 3.6, 10, 1, false, 0, Math.PI); sg.rotateZ(Math.PI / 2); sg.rotateY(Math.PI / 2);
       const im = new T.InstancedMesh(sg, lam({ map: tex.sausage }), sp.length * 2); const mm = new T.Matrix4(), q = new T.Quaternion(), e = new T.Euler(); let n = 0;
       for (const [i, , lat] of sp) for (const off of [0, 3.8]) { const d = (i + off / ds3) / N; const p = at(d, lat); const j = Math.floor(((d % 1) + 1) % 1 * N) % N; e.set(0, Math.atan2(p.tx, p.tz), 0); q.setFromEuler(e); mm.compose(new T.Vector3(p.x, trY[j], p.z), q, new T.Vector3(1, 1, 1)); im.setMatrixAt(n++, mm); }
       im.count = n; im.userData.noElev = true; scene.add(im); } }
@@ -898,14 +898,14 @@ O3.build = function (tid) {
     } else { const bt = tex.building.clone(); bt.needsUpdate = true; bt.repeat.set(Math.max(1, lenB / 40), 1); const b = new T.Mesh(new T.BoxGeometry(14, 16, lenB), [lam({ map: bt }), lam({ map: bt }), lam({ color: 0xcfd4da }), lam({ color: 0x9aa1aa }), lam({ map: tex.building }), lam({ map: tex.building })]); b.position.set(p.x, 8, p.z); b.rotation.y = Math.atan2(p.tx, p.tz); b.castShadow = true; scene.add(b); }
   }
   // arquibancadas: reta principal e curvas lentas mais conhecidas
-  const crowdMat = lam({ map: tex.crowd }); const standMat = lam({ color: 0x8b929c }); const standRoof = th.standRoof ? lam({ color: th.standRoof }) : standMat;
+  const crowdMat = lam({ map: tex.crowd }); const standMat = lam({ color: 0x8b929c }); const standRoof = th.standRoof ? lam({ color: th.standRoof }) : standMat; const bigRoof = lam({ color: th.standRoof || 0xdfe3e8, emissive: 0x4a4f56 }); // por baixo fica claro, sem o reflexo verde do chão
   const stand = (d, sd, lenM, rows) => { // rows (standsAt): grande arquibancada fixa, subindo para longe da pista a partir de logo atrás do muro
     const big = rows > 0, nr = rows || 4, dz = big ? 3.4 : -3.4;
     const p = at(d, sd * (Math.max(allow[sd > 0 ? 1 : -1][at(d).j], wd) + (big ? 8 : 14))); if (clearance(p.x, p.z) < W2 + (big ? 7 : 14)) return;
     const g = new T.Group();
     for (let r = 0; r < nr; r++) { const step = new T.Mesh(new T.BoxGeometry(lenM, 1.6, 4), r === nr - 1 ? standMat : crowdMat); step.position.set(0, 0.8 + r * 1.6, r * dz); g.add(step); }
     if (big) { const back = new T.Mesh(new T.BoxGeometry(lenM, nr * 1.6 + 3, 0.6), standMat); back.position.set(0, (nr * 1.6 + 3) / 2, nr * dz); g.add(back); }
-    const roof = new T.Mesh(new T.BoxGeometry(lenM, 0.4, big ? nr * 3.4 + 2 : 16), standRoof); roof.position.set(0, big ? nr * 1.6 + 3 : 9, big ? nr * 1.7 - 1 : -5); g.add(roof);
+    const roof = new T.Mesh(new T.BoxGeometry(lenM, 0.4, big ? nr * 3.4 + 2 : 16), big ? bigRoof : standRoof); roof.position.set(0, big ? nr * 1.6 + 3 : 9, big ? nr * 1.7 - 1 : -5); g.add(roof);
     g.position.set(p.x, 0, p.z); g.rotation.y = Math.atan2(p.tx, p.tz) + (sd > 0 ? -Math.PI / 2 : Math.PI / 2); g.children.forEach((m) => { m.castShadow = true; m.receiveShadow = true; }); scene.add(g);
   };
   const realStands = !!(TR && TR.gst.length >= 3);
