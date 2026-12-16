@@ -112,4 +112,7 @@ Tela cheia: o botão "⛶ Tela cheia" da transmissão ocupa a janela inteira (e 
 - A parada feita (mesmo antecipada pelo box manual) conta como a próxima do plano, sem parar duas vezes.
 
 ## Extra: ECO
-Minijogo à parte em `eco/index.html`: um morcego numa caverna escura que só enxerga o que o sonar revela. Abra o arquivo no navegador. Espaço/clique = sonar, ↑↓/W S/mouse = voar, P = pausa, M = mudo. No celular: toque = sonar, arraste = voar.
+Minijogo à parte em `eco/index.html`: um morcego numa caverna escura que só enxerga o que o sonar revela. Abra o arquivo no navegador.
+- **Controles:** Espaço/clique = sonar (segure para o grito forte), ↑↓/W S/mouse = voar, P = pausa, M = mudo. No celular: toque = sonar, segure = grito forte, arraste = voar, botão no topo = pausa.
+- **Zonas:** Gruta Azul → Mina de Cristal (cristais que guardam a luz) → Jardim de Fungos (cogumelos que brilham, mais aranhas) → Coração de Magma (chão de lava visível, mais estalactites caindo), e depois tudo de novo, mais rápido.
+- **Pontos:** distância, mariposas em sequência (combo) e raspões perto de perigos.
