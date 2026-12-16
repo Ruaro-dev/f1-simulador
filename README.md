@@ -110,3 +110,6 @@ Tela cheia: o botão "⛶ Tela cheia" da transmissão ocupa a janela inteira (e 
 - Antes da largada: para cada piloto, os três compostos com ritmo, volta do "cliff" e jogos disponíveis; sugestões do estrategista com a linha do tempo dos stints; e o seu plano editável — escolha o composto de cada stint, arraste a volta de cada parada, acrescente ou remova paradas. Cada stint mostra o desgaste previsto (verde, amarelo ou vermelho além do cliff) e o plano avisa se falta o segundo composto obrigatório ou se não há jogos suficientes.
 - Na corrida: cartão de cada piloto com posição e gaps, desgaste do pneu e voltas até o cliff, ritmo (poupar, normal, atacar), chamada de box com um toque no composto (mostra onde o carro volta se parar agora), o plano até o fim com ajuste da próxima parada e o estrategista automático.
 - A parada feita (mesmo antecipada pelo box manual) conta como a próxima do plano, sem parar duas vezes.
+
+## Extra: ECO
+Minijogo à parte em `eco/index.html`: um morcego numa caverna escura que só enxerga o que o sonar revela. Abra o arquivo no navegador. Espaço/clique = sonar, ↑↓/W S/mouse = voar, P = pausa, M = mudo. No celular: toque = sonar, arraste = voar.

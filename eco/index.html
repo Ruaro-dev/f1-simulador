@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>ECO — um morcego no escuro</title>
+<style>
+html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+canvas{display:block;width:100vw;height:100vh}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="ECO: jogo de morcego guiado por ecolocalização"></canvas>
+<script>
+'use strict';
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const H = 600, STEP = 8, BAT_R = 7;
+let W = 1000, scale = 1, dpr = 1;
+function resize() {
+  dpr = Math.min(devicePixelRatio || 1, 2);
+  cv.width = innerWidth * dpr; cv.height = innerHeight * dpr;
+  scale = cv.height / H; W = cv.width / scale;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- ruído suave ----------
+const R = new Float32Array(4096);
+function reseed() { for (let i = 0; i < R.length; i++) R[i] = Math.random(); }
+function vnoise(x) { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return R[i & 4095] * (1 - u) + R[(i + 1) & 4095] * u; }
+const rnd = (a, b) => a + Math.random() * (b - a);
+
+// ---------- áudio ----------
+let AC = null, master, echoBus, muted = false;
+function audioInit() {
+  if (AC) { if (AC.state === 'suspended') AC.resume(); return; }
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+  // eco da caverna: delay com realimentação e filtro
+  const d = AC.createDelay(1), fb = AC.createGain(), lp = AC.createBiquadFilter();
+  d.delayTime.value = 0.17; fb.gain.value = 0.42; lp.type = 'lowpass'; lp.frequency.value = 2200;
+  echoBus = AC.createGain(); echoBus.connect(d); d.connect(lp); lp.connect(fb); fb.connect(d); lp.connect(master);
+  // vento grave de fundo
+  const len = AC.sampleRate * 2, buf = AC.createBuffer(1, len, AC.sampleRate), ch = buf.getChannelData(0);
+  let last = 0; for (let i = 0; i < len; i++) { last = (last + 0.02 * (Math.random() * 2 - 1)) / 1.02; ch[i] = last * 3; }
+  const src = AC.createBufferSource(), wl = AC.createBiquadFilter(), wg = AC.createGain();
+  src.buffer = buf; src.loop = true; wl.type = 'lowpass'; wl.frequency.value = 300; wg.gain.value = 0.35;
+  src.connect(wl); wl.connect(wg); wg.connect(master); src.start();
+}
+function tone(f0, f1, dur, type = 'sine', vol = 0.3, echo = 0.5, delay = 0) {
+  if (!AC || muted) return;
+  const t = AC.currentTime + delay, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(master);
+  if (echo) { const e = AC.createGain(); e.gain.value = echo; g.connect(e); e.connect(echoBus); }
+  o.start(t); o.stop(t + dur + 0.05);
+}
+function crash(vol = 0.6, freq = 600, dur = 0.5) {
+  if (!AC || muted) return;
+  const len = Math.floor(AC.sampleRate * dur), buf = AC.createBuffer(1, len, AC.sampleRate), ch = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) ch[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2);
+  const s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain(), e = AC.createGain();
+  s.buffer = buf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = 0.8; g.gain.value = vol; e.gain.value = 0.5;
+  s.connect(f); f.connect(g); g.connect(master); g.connect(e); e.connect(echoBus); s.start();
+}
+const sfx = {
+  ping: () => { tone(3400, 1500, 0.09, 'sine', 0.25, 0.9); tone(1700, 900, 0.12, 'triangle', 0.08, 0.6); },
+  click: () => tone(5200, 3800, 0.025, 'sine', 0.05, 0.2),
+  fizzle: () => tone(300, 120, 0.18, 'sawtooth', 0.08, 0),
+  moth: () => { tone(700, 1400, 0.08, 'triangle', 0.18, 0.3); tone(1050, 2100, 0.1, 'triangle', 0.12, 0.3, 0.06); },
+  drip: () => tone(rnd(2000, 2600), rnd(1400, 1700), 0.14, 'sine', 0.1, 1),
+  crack: () => { crash(0.35, 2500, 0.15); tone(180, 90, 0.2, 'square', 0.05, 0.3); },
+  rockfall: () => crash(0.7, 350, 0.7),
+  die: () => { crash(0.9, 500, 0.8); tone(400, 60, 0.6, 'sawtooth', 0.15, 0.6); },
+};
+
+// ---------- estado ----------
+let st, state = 'menu', best = +(localStorage.getItem('eco-best') || 0), overT = 0;
+let keys = {}, mouseY = null, drag = null, shake = 0, paused = false;
+
+function newGame(demo) {
+  reseed();
+  st = {
+    demo, t: 0, camX: 0, speed: demo ? 140 : 165,
+    bat: { x: 0, y: 300, vy: 0 }, energy: 100, autoPing: 0,
+    cols: [], obs: [], moths: [], drops: [], pings: [], parts: [],
+    genX: -200, nextObs: 900, nextMoth: 500, nextDrop: 300,
+    eaten: 0, dead: false, hint: 1,
+  };
+  genTo(W + 400);
+  st.bat.y = (colAt(st.bat.x, 'T') + colAt(st.bat.x, 'B')) / 2;
+}
+
+function colAt(x, k) {
+  const c = st.cols, i = Math.floor((x - c[0].x) / STEP);
+  if (i < 0) return c[0][k].y;
+  if (i >= c.length - 1) return c[c.length - 1][k].y;
+  const f = (x - c[i].x) / STEP; return c[i][k].y * (1 - f) + c[i + 1][k].y * f;
+}
+const sample = (x, y) => ({ x, y, lit: -99, s: 0 });
+
+function genTo(target) {
+  while (st.genX < target) {
+    const x = st.genX, d = Math.max(0, x);
+    const ramp = Math.min(1, d / 2500);
+    const gap = Math.max(165, 380 - d * 0.011);
+    const center = 300 + (vnoise(x / 700) - 0.5) * 300 * (0.25 + 0.75 * ramp);
+    let top = center - gap / 2 + (vnoise(x / 90 + 50) - 0.5) * 70 * (0.4 + ramp);
+    let bot = center + gap / 2 + (vnoise(x / 80 + 200) - 0.5) * 70 * (0.4 + ramp);
+    top = Math.max(15, top); bot = Math.min(H - 15, bot);
+    if (bot - top < 150) { const m = (top + bot) / 2; top = m - 75; bot = m + 75; }
+    st.cols.push({ x, T: sample(x, top), B: sample(x, bot) });
+    st.genX += STEP;
+    if (!st.demo && st.genX > st.nextObs + 60) {
+      makeObs(st.nextObs);
+      st.nextObs += Math.max(190, 460 - st.nextObs * 0.012) * rnd(0.75, 1.3);
+    }
+    if (st.genX > st.nextMoth) {
+      const mx = st.nextMoth, t = colAt(mx, 'T'), b = colAt(mx, 'B');
+      st.moths.push({ x: mx, y: rnd(t + 40, b - 40), ph: rnd(0, 7), bx: mx });
+      st.nextMoth += rnd(260, 620);
+    }
+    if (st.genX > st.nextDrop) {
+      st.drops.push({ x: st.nextDrop, y: colAt(st.nextDrop, 'T') + 3, vy: 0, fall: false, wait: rnd(0.3, 5) });
+      st.nextDrop += rnd(180, 520);
+    }
+  }
+}
+
+function makeObs(x0) {
+  const top = colAt(x0, 'T'), bot = colAt(x0, 'B'), gap = bot - top;
+  const fromTop = Math.random() < 0.55, w = rnd(28, 70), L = gap * rnd(0.3, 0.58);
+  const tipx = x0 + rnd(-0.2, 0.2) * w;
+  const k = fromTop ? 'T' : 'B', sgn = fromTop ? -1 : 1;
+  const A = [x0 - w / 2, colAt(x0 - w / 2, k) + sgn * 8], B = [x0 + w / 2, colAt(x0 + w / 2, k) + sgn * 8];
+  const C = [tipx, fromTop ? top + L : bot - L];
+  const pts = [];
+  for (const [P, Q] of [[A, C], [C, B]]) {
+    const n = Math.max(2, Math.ceil(Math.hypot(Q[0] - P[0], Q[1] - P[1]) / 7));
+    for (let j = 0; j < n; j++) pts.push(sample(P[0] + (Q[0] - P[0]) * j / n, P[1] + (Q[1] - P[1]) * j / n));
+  }
+  pts.push(sample(B[0], B[1]));
+  st.obs.push({ x: x0, tri: [A, B, C], pts, fall: fromTop && x0 > 2200 && Math.random() < 0.3, dy: 0, vy: 0, stage: 0 });
+}
+
+// ---------- sonar ----------
+function addPing(x, y, max, str, spd = 560) { st.pings.push({ x, y, r: 0, max, str, spd }); }
+function batPing() {
+  if (st.dead) return;
+  if (st.energy < 20) { sfx.fizzle(); addPing(st.bat.x, st.bat.y, 45, 0.4); return; }
+  st.energy -= 20; sfx.ping(); addPing(st.bat.x, st.bat.y, 560, 1); st.hint = Math.min(st.hint, 0.99);
+}
+function lightS(s, p, r0, r1, dy = 0) {
+  const d = Math.hypot(s.x - p.x, s.y + dy - p.y);
+  if (d >= r0 && d < r1) { const v = p.str * (1 - 0.55 * d / p.max); if (v > fade(s)) { s.lit = st.t; s.s = v; } }
+}
+const fade = s => s.s * Math.exp(-(st.t - s.lit) / 1.35);
+
+// ---------- colisão ----------
+function segDist(px, py, a, b) {
+  const dx = b[0] - a[0], dy = b[1] - a[1];
+  const u = Math.max(0, Math.min(1, ((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - a[0] - u * dx, py - a[1] - u * dy);
+}
+function hitTri(px, py, tri) {
+  const s = (P, Q) => (Q[0] - P[0]) * (py - P[1]) - (Q[1] - P[1]) * (px - P[0]);
+  const [A, B, C] = tri, a = s(A, B), b = s(B, C), c = s(C, A);
+  if ((a >= 0 && b >= 0 && c >= 0) || (a <= 0 && b <= 0 && c <= 0)) return true;
+  return Math.min(segDist(px, py, A, C), segDist(px, py, B, C)) < BAT_R - 1;
+}
+const shifted = (o) => o.tri.map(p => [p[0], p[1] + o.dy]);
+
+function burst(x, y, n, col, sp = 200) {
+  for (let i = 0; i < n; i++) { const a = rnd(0, 6.283), v = rnd(0.2, 1) * sp; st.parts.push({ x, y, vx: Math.cos(a) * v, vy: Math.sin(a) * v, life: rnd(0.5, 1.2), col }); }
+}
+
+function die() {
+  st.dead = true; overT = 0; state = 'over'; shake = 14; sfx.die();
+  burst(st.bat.x, st.bat.y, 50, '200,170,255', 260);
+  addPing(st.bat.x, st.bat.y, 900, 1, 700); // o grito final revela tudo
+  const sc = score();
+  if (sc > best) { best = sc; localStorage.setItem('eco-best', best); st.record = true; }
+}
+const score = () => Math.floor(st.camX / 10 + st.eaten * 25);
+
+// ---------- atualização ----------
+function update(dt) {
+  st.t += dt;
+  const b = st.bat;
+  if (!st.dead) {
+    st.camX += st.speed * dt;
+    st.speed = Math.min(st.demo ? 140 : 380, (st.demo ? 140 : 165) + st.camX * 0.0055);
+    b.x = st.camX + W * 0.22;
+    // controle
+    let target = null;
+    if (st.demo) target = (colAt(b.x + 70, 'T') + colAt(b.x + 70, 'B')) / 2;
+    else if (drag) target = drag.by + (drag.y - drag.fy) * 1.4;
+    else if (mouseY !== null) target = mouseY;
+    if (target !== null) {
+      b.vy = Math.max(-430, Math.min(430, (target - b.y) * 7));
+    } else {
+      const dir = (keys.ArrowDown || keys.KeyS ? 1 : 0) - (keys.ArrowUp || keys.KeyW ? 1 : 0);
+      b.vy += dir * 1700 * dt; b.vy *= Math.exp(-5 * dt); b.vy = Math.max(-400, Math.min(400, b.vy));
+    }
+    b.y = Math.max(5, Math.min(H - 5, b.y + b.vy * dt));
+    st.energy = Math.min(100, st.energy + 7 * dt);
+    // clique de proximidade automático, fraco
+    st.autoPing -= dt;
+    if (st.autoPing <= 0) { st.autoPing = st.demo ? 0.9 : 2.2; addPing(b.x, b.y, st.demo ? 520 : 85, st.demo ? 0.9 : 0.45, 500); st.demo ? sfx.ping() : sfx.click(); }
+    // colisão com paredes
+    if (!st.demo) {
+      if (b.y - BAT_R < colAt(b.x, 'T') || b.y + BAT_R > colAt(b.x, 'B')) die();
+      for (const o of st.obs) if (Math.abs(o.x - b.x) < 60 && hitTri(b.x, b.y, shifted(o))) { die(); break; }
+    }
+    st.hint = Math.max(0, st.hint - dt * (st.hint < 1 ? 0.6 : 0.05));
+  }
+  genTo(st.camX + W + 400);
+  while (st.cols.length > 2 && st.cols[1].x < st.camX - 300) st.cols.shift();
+
+  // estalactites que caem
+  for (const o of st.obs) {
+    if (o.fall && o.stage === 0 && !st.dead && b.x > o.x - 190) {
+      o.stage = 1; sfx.crack(); addPing(o.tri[2][0], o.tri[2][1], 110, 0.7, 450);
+    }
+    if (o.stage === 1) {
+      o.vy += 1000 * dt; o.dy += o.vy * dt;
+      const tip = o.tri[2], floor = colAt(tip[0], 'B');
+      if (tip[1] + o.dy >= floor) {
+        o.stage = 2; sfx.rockfall(); shake = Math.max(shake, 6);
+        burst(tip[0], floor, 30, '150,220,255', 220); addPing(tip[0], floor - 4, 260, 0.9, 600);
+      }
+    }
+  }
+  st.obs = st.obs.filter(o => o.x > st.camX - 200 && o.stage !== 2);
+
+  // mariposas
+  for (const m of st.moths) {
+    m.ph += dt * 3; m.x = m.bx + Math.sin(m.ph * 0.7) * 18; m.y += Math.sin(m.ph * 1.3) * 25 * dt;
+    if (!st.dead && !st.demo && Math.hypot(m.x - b.x, m.y - b.y) < 20) {
+      m.eaten = true; st.eaten++; st.energy = Math.min(100, st.energy + 35); sfx.moth(); burst(m.x, m.y, 14, '255,210,120', 120);
+    }
+  }
+  st.moths = st.moths.filter(m => !m.eaten && m.x > st.camX - 50);
+
+  // gotas
+  for (const d of st.drops) {
+    if (!d.fall) { if (d.x < st.camX + W && (d.wait -= dt) <= 0) d.fall = true; continue; }
+    d.vy += 900 * dt; d.y += d.vy * dt;
+    const floor = colAt(d.x, 'B');
+    if (d.y >= floor) { d.done = true; if (d.x > st.camX - 20 && d.x < st.camX + W + 20) { sfx.drip(); addPing(d.x, floor - 2, 160, 0.6, 420); burst(d.x, floor, 6, '140,200,255', 70); } }
+  }
+  st.drops = st.drops.filter(d => !d.done && d.x > st.camX - 50);
+
+  // ondas do sonar acendem o que tocam
+  for (const p of st.pings) {
+    const r0 = p.r; p.r += p.spd * dt; const r1 = p.r;
+    for (const c of st.cols) { if (Math.abs(c.x - p.x) > r1) continue; lightS(c.T, p, r0, r1); lightS(c.B, p, r0, r1); }
+    for (const o of st.obs) if (Math.abs(o.x - p.x) < r1 + 80) for (const s of o.pts) lightS(s, p, r0, r1, o.dy);
+  }
+  st.pings = st.pings.filter(p => p.r < p.max);
+
+  for (const q of st.parts) { q.x += q.vx * dt; q.y += q.vy * dt; q.vy += 300 * dt; q.life -= dt; }
+  st.parts = st.parts.filter(q => q.life > 0);
+  shake *= Math.exp(-8 * dt);
+}
+
+// ---------- desenho ----------
+function drawEdge(list, getA, k) {
+  // rocha: um só caminho com gradiente horizontal que segue o brilho de cada coluna (sem emendas)
+  const x0 = st.camX - 20, x1 = st.camX + W + 20, edge = k === 'T' ? -10 : H + 10;
+  const vis = list.filter(c => c.x >= x0 - STEP && c.x <= x1 + STEP);
+  if (vis.length > 1) {
+    const g = ctx.createLinearGradient(vis[0].x, 0, vis[vis.length - 1].x, 0), span = vis[vis.length - 1].x - vis[0].x;
+    ctx.beginPath(); ctx.moveTo(vis[0].x, edge);
+    for (const c of vis) { const s = getA(c); g.addColorStop((c.x - vis[0].x) / span, `rgba(30,80,110,${fade(s) * 0.22})`); ctx.lineTo(c.x, s.y); }
+    ctx.lineTo(vis[vis.length - 1].x, edge); ctx.fillStyle = g; ctx.fill();
+  }
+  for (let i = 0; i < list.length - 1; i++) {
+    const A = getA(list[i]), B = getA(list[i + 1]);
+    if (B.x < x0 || A.x > x1) continue;
+    const al = (fade(A) + fade(B)) / 2;
+    if (al < 0.012) continue;
+    ctx.strokeStyle = `rgba(80,200,255,${al * 0.25})`; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(A.x, A.y); ctx.lineTo(B.x, B.y); ctx.stroke();
+    ctx.strokeStyle = `rgba(170,240,255,${al})`; ctx.lineWidth = 1.8; ctx.stroke();
+  }
+}
+function drawObs(o) {
+  const p = o.pts;
+  for (let i = 0; i < p.length - 1; i++) {
+    const al = (fade(p[i]) + fade(p[i + 1])) / 2;
+    if (al < 0.012) continue;
+    const red = o.stage === 1 ? 1 : 0;
+    ctx.strokeStyle = red ? `rgba(255,120,100,${al * 0.3})` : `rgba(80,200,255,${al * 0.25})`; ctx.lineWidth = 7;
+    ctx.beginPath(); ctx.moveTo(p[i].x, p[i].y + o.dy); ctx.lineTo(p[i + 1].x, p[i + 1].y + o.dy); ctx.stroke();
+    ctx.strokeStyle = red ? `rgba(255,190,170,${al})` : `rgba(170,240,255,${al})`; ctx.lineWidth = 1.8; ctx.stroke();
+  }
+  // preenchimento tênue conforme o brilho médio
+  const avg = p.reduce((a, s) => a + fade(s), 0) / p.length;
+  if (avg > 0.01) {
+    const t = shifted(o); ctx.fillStyle = `rgba(30,80,110,${avg * 0.25})`;
+    ctx.beginPath(); ctx.moveTo(t[0][0], t[0][1]); ctx.lineTo(t[2][0], t[2][1]); ctx.lineTo(t[1][0], t[1][1]); ctx.fill();
+  }
+}
+function drawBat(x, y, t, alpha) {
+  const flap = Math.sin(t * 22), up = flap * 9;
+  ctx.save(); ctx.translate(x, y); ctx.globalAlpha = alpha;
+  const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 26); g.addColorStop(0, 'rgba(160,130,255,0.18)'); g.addColorStop(1, 'rgba(160,130,255,0)');
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 26, 0, 7); ctx.fill();
+  ctx.fillStyle = '#9d8ccc';
+  for (const s of [-1, 1]) {
+    ctx.beginPath(); ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-4, s * (6 + up * 0.3), -2, s * (12 + up));
+    ctx.lineTo(-7, s * (8 + up * 0.6)); ctx.lineTo(-11, s * (11 + up * 0.8)); ctx.lineTo(-11, s * 3); ctx.closePath(); ctx.fill();
+  }
+  ctx.beginPath(); ctx.ellipse(0, 0, 7, 4, 0, 0, 7); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(4, -3); ctx.lineTo(6, -7); ctx.lineTo(7, -2); ctx.fill();
+  ctx.fillStyle = '#ff6b9a'; ctx.fillRect(4.5, -1.5, 1.6, 1.6);
+  ctx.restore();
+}
+function render() {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#020306'; ctx.fillRect(0, 0, cv.width, cv.height);
+  if (!st) return;
+  const sx = (Math.random() - 0.5) * shake, sy = (Math.random() - 0.5) * shake;
+  ctx.setTransform(scale, 0, 0, scale, (-st.camX + sx) * scale, sy * scale);
+  ctx.lineCap = 'round';
+
+  for (const p of st.pings) {
+    const a = (1 - p.r / p.max) * 0.22 * p.str;
+    ctx.strokeStyle = `rgba(150,220,255,${a})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, 7); ctx.stroke();
+  }
+  drawEdge(st.cols, c => c.T, 'T');
+  drawEdge(st.cols, c => c.B, 'B');
+  for (const o of st.obs) drawObs(o);
+
+  for (const d of st.drops) { ctx.fillStyle = `rgba(150,210,255,${d.fall ? 0.55 : 0.2})`; ctx.fillRect(d.x - 1, d.y - (d.fall ? 4 : 1), 2, d.fall ? 6 : 3); }
+  for (const m of st.moths) {
+    const fl = 0.7 + 0.3 * Math.sin(m.ph * 5);
+    const g = ctx.createRadialGradient(m.x, m.y, 0, m.x, m.y, 22); g.addColorStop(0, `rgba(255,200,110,${0.35 * fl})`); g.addColorStop(1, 'rgba(255,200,110,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(m.x, m.y, 22, 0, 7); ctx.fill();
+    ctx.fillStyle = `rgba(255,230,170,${fl})`; const w = 3 + 2 * Math.abs(Math.sin(m.ph * 9));
+    ctx.beginPath(); ctx.ellipse(m.x - w / 2, m.y, w, 2, 0.4, 0, 7); ctx.ellipse(m.x + w / 2, m.y, w, 2, -0.4, 0, 7); ctx.fill();
+  }
+  for (const q of st.parts) { ctx.fillStyle = `rgba(${q.col},${Math.min(1, q.life)})`; ctx.fillRect(q.x - 1.5, q.y - 1.5, 3, 3); }
+  if (!st.dead) drawBat(st.bat.x, st.bat.y, st.t, 1);
+
+  // HUD
+  ctx.setTransform(scale, 0, 0, scale, 0, 0);
+  ctx.textBaseline = 'top';
+  if (state === 'play' || state === 'over') {
+    const e = st.energy / 100, low = st.energy < 20;
+    ctx.fillStyle = 'rgba(255,255,255,0.08)'; ctx.fillRect(20, 22, 160, 6);
+    ctx.fillStyle = low ? `rgba(255,110,110,${0.6 + 0.4 * Math.sin(st.t * 12)})` : '#7fd8ff'; ctx.fillRect(20, 22, 160 * e, 6);
+    ctx.fillStyle = 'rgba(255,255,255,0.18)'; for (let i = 1; i < 5; i++) ctx.fillRect(20 + 32 * i, 22, 1, 6);
+    ctx.font = '600 11px system-ui,sans-serif'; ctx.fillStyle = 'rgba(200,230,255,0.6)'; ctx.textAlign = 'left';
+    ctx.fillText('SONAR', 20, 8);
+    ctx.textAlign = 'right'; ctx.font = '600 22px system-ui,sans-serif'; ctx.fillStyle = '#dff4ff';
+    ctx.fillText(score() + ' m', W - 20, 12);
+    ctx.font = '12px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,215,140,0.8)';
+    ctx.fillText('mariposas ' + st.eaten + '   ·   recorde ' + best, W - 20, 40);
+    if (st.hint > 0 && state === 'play') {
+      ctx.textAlign = 'center'; ctx.font = '16px system-ui,sans-serif'; ctx.fillStyle = `rgba(200,235,255,${Math.min(1, st.hint) * 0.8})`;
+      ctx.fillText(touchUI ? 'toque = sonar  ·  arraste = voar' : 'ESPAÇO ou clique = sonar  ·  ↑↓ / W S / mouse = voar', W / 2, H - 50);
+    }
+  }
+  ctx.textAlign = 'center';
+  if (state === 'menu') {
+    ctx.fillStyle = 'rgba(0,0,0,0.45)'; ctx.fillRect(0, 0, W, H);
+    ctx.font = '800 96px system-ui,sans-serif'; ctx.fillStyle = '#dff4ff'; ctx.fillText('ECO', W / 2, 150);
+    ctx.font = '18px system-ui,sans-serif'; ctx.fillStyle = 'rgba(200,230,255,0.75)';
+    ctx.fillText('Você é um morcego numa caverna sem luz nenhuma.', W / 2, 270);
+    ctx.fillText('Só enxerga o que o seu grito encontra.', W / 2, 296);
+    ctx.font = '15px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,215,140,0.85)';
+    ctx.fillText('O sonar gasta energia · coma mariposas para recarregar', W / 2, 340);
+    ctx.fillStyle = 'rgba(255,170,150,0.85)';
+    ctx.fillText('Ouviu um estalo? Tem estalactite caindo.', W / 2, 364);
+    ctx.font = '600 20px system-ui,sans-serif';
+    ctx.fillStyle = `rgba(255,255,255,${0.55 + 0.45 * Math.sin(performance.now() / 300)})`;
+    ctx.fillText(touchUI ? 'toque para começar' : 'ESPAÇO ou clique para começar', W / 2, 430);
+    if (best) { ctx.font = '13px system-ui,sans-serif'; ctx.fillStyle = 'rgba(200,230,255,0.5)'; ctx.fillText('recorde: ' + best + ' m', W / 2, 470); }
+  } else if (state === 'over' && overT > 0.6) {
+    const a = Math.min(1, (overT - 0.6) * 2);
+    ctx.fillStyle = `rgba(0,0,0,${0.35 * a})`; ctx.fillRect(0, 0, W, H);
+    ctx.globalAlpha = a;
+    ctx.font = '800 54px system-ui,sans-serif'; ctx.fillStyle = '#ffd0dc'; ctx.fillText('SPLAT', W / 2, 190);
+    ctx.font = '600 26px system-ui,sans-serif'; ctx.fillStyle = '#dff4ff'; ctx.fillText(score() + ' m', W / 2, 262);
+    ctx.font = '15px system-ui,sans-serif'; ctx.fillStyle = 'rgba(255,215,140,0.9)';
+    ctx.fillText(st.record ? 'novo recorde!' : 'recorde: ' + best + ' m', W / 2, 302);
+    ctx.fillStyle = 'rgba(255,255,255,0.8)'; ctx.fillText(touchUI ? 'toque para tentar de novo' : 'ESPAÇO ou clique para tentar de novo', W / 2, 360);
+    ctx.globalAlpha = 1;
+  }
+  if (paused) {
+    ctx.fillStyle = 'rgba(0,0,0,0.5)'; ctx.fillRect(0, 0, W, H);
+    ctx.font = '700 36px system-ui,sans-serif'; ctx.fillStyle = '#fff'; ctx.fillText('PAUSADO', W / 2, H / 2 - 20);
+  }
+}
+
+// ---------- entrada ----------
+let touchUI = matchMedia('(pointer: coarse)').matches;
+function action() {
+  audioInit();
+  if (paused) { paused = false; return; }
+  if (state === 'menu' || (state === 'over' && overT > 0.8)) { newGame(false); state = 'play'; mouseY = null; return; }
+  if (state === 'play') batPing();
+}
+addEventListener('keydown', e => {
+  if (['Space', 'ArrowUp', 'ArrowDown'].includes(e.code)) e.preventDefault();
+  keys[e.code] = true;
+  if (e.code === 'ArrowUp' || e.code === 'ArrowDown' || e.code === 'KeyW' || e.code === 'KeyS') mouseY = null;
+  if (e.repeat) return;
+  if (e.code === 'Space' || e.code === 'Enter') action();
+  if (e.code === 'KeyP' && state === 'play') paused = !paused;
+  if (e.code === 'KeyM') { muted = !muted; if (master) master.gain.value = muted ? 0 : 0.5; }
+});
+addEventListener('keyup', e => { keys[e.code] = false; });
+const toY = e => e.clientY * dpr / scale;
+cv.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse') { touchUI = false; action(); return; }
+  touchUI = true; audioInit();
+  if (state !== 'play' || paused) { action(); return; }
+  drag = { id: e.pointerId, fy: toY(e), y: toY(e), by: st.bat.y, t: performance.now(), sx: e.clientX, sy: e.clientY, moved: false };
+});
+cv.addEventListener('pointermove', e => {
+  if (e.pointerType === 'mouse') { if (state === 'play') mouseY = toY(e); return; }
+  if (drag && e.pointerId === drag.id) { drag.y = toY(e); if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 12) drag.moved = true; }
+});
+const endDrag = e => { if (drag && e.pointerId === drag.id) { if (!drag.moved && performance.now() - drag.t < 250) batPing(); drag = null; } };
+cv.addEventListener('pointerup', endDrag); cv.addEventListener('pointercancel', endDrag);
+document.addEventListener('visibilitychange', () => { if (document.hidden && state === 'play') paused = true; });
+
+// ---------- laço ----------
+newGame(true);
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.033, (now - last) / 1000); last = now;
+  if (!paused) { update(dt); if (state === 'over') overT += dt; }
+  render();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
