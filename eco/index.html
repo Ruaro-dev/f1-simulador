@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
 <title>ECO — um morcego no escuro</title>
+<meta name="claude:search" content="Jogo de navegador em que você guia um morcego por uma caverna totalmente escura. Só dá para ver as paredes quando o sonar do morcego emite uma onda que as revela por um instante. Coma mariposas brilhantes para recarregar e desvie de estalactites que caem. Estilo arcade infinito, visual neon azul sobre preto.">
 <style>
 html,body{margin:0;height:100%;background:#000;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
 canvas{display:block;width:100vw;height:100vh}
@@ -75,7 +76,7 @@ const sfx = {
 };
 
 // ---------- estado ----------
-let st, state = 'menu', best = +(localStorage.getItem('eco-best') || 0), overT = 0;
+let st, state = 'menu', best = (() => { try { return +(localStorage.getItem('eco-best') || 0); } catch { return 0; } })(), overT = 0;
 let keys = {}, mouseY = null, drag = null, shake = 0, paused = false;
 
 function newGame(demo) {
@@ -179,7 +180,7 @@ function die() {
   burst(st.bat.x, st.bat.y, 50, '200,170,255', 260);
   addPing(st.bat.x, st.bat.y, 900, 1, 700); // o grito final revela tudo
   const sc = score();
-  if (sc > best) { best = sc; localStorage.setItem('eco-best', best); st.record = true; }
+  if (sc > best) { best = sc; try { localStorage.setItem('eco-best', best); } catch {} st.record = true; }
 }
 const score = () => Math.floor(st.camX / 10 + st.eaten * 25);
 
